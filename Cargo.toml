@@ -1,0 +1,42 @@
+[workspace]
+members = ["refused"]
+default-members = ["."]
+
+[package]
+name = "diesel-typed-ids"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Row ids that only a Diesel read creates, with a SQL type per table"
+repository = "https://github.com/bipa-app/diesel-typed-ids"
+
+[features]
+# `serde::Serialize` for the ids whose row is a `SerializedRow`.
+serde = ["dep:serde"]
+# Also reads and binds ids as plain `Integer`, for a schema whose columns move one table at a time.
+# While it is on, `select(7)` reads into an id again.
+integer-columns = []
+
+[dependencies]
+diesel = { version = "2.4.1", default-features = false, features = ["postgres_backend"] }
+serde = { version = "1", default-features = false, optional = true }
+
+[dev-dependencies]
+diesel-async = { version = "0.10.1", default-features = false, features = ["postgres"] }
+refused = { path = "refused" }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+
+# The rev bipa pins, which is not in a release yet. A dependent's own patch decides for its build.
+[patch.crates-io]
+diesel = { git = "https://github.com/diesel-rs/diesel", rev = "8ebfdc1c215cb02a3466bcfc8ae69e9fefa4b7db" }
+diesel_derives = { git = "https://github.com/diesel-rs/diesel", rev = "8ebfdc1c215cb02a3466bcfc8ae69e9fefa4b7db" }
+diesel-async = { git = "https://github.com/diesel-rs/diesel", rev = "8ebfdc1c215cb02a3466bcfc8ae69e9fefa4b7db" }
