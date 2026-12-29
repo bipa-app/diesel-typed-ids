@@ -13,8 +13,8 @@ pub enum Refusal {
         /// The table the config lists.
         of: Table,
     },
-    /// The column holds a typed id, and its type is `is`.
-    NotInt4 {
+    /// The column holds a typed id, and its type `is` holds more than one value, or is no type.
+    NotOneValue {
         /// The column.
         column: Column,
         /// Its type, as the schema has it.
@@ -33,7 +33,9 @@ impl fmt::Display for Refusal {
                     "{id} holds an id of {of} and is an id itself: one row, two names"
                 )
             }
-            Self::NotInt4 { column, is } => write!(f, "{column} is {is}, and not an Int4"),
+            Self::NotOneValue { column, is } => {
+                write!(f, "{column} is {is}, and an id is one value")
+            }
             Self::Missing(column) => write!(f, "the schema has no column {column}"),
         }
     }

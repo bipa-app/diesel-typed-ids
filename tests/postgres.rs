@@ -2,8 +2,9 @@
 
 use diesel::{dsl::max, prelude::*, result::QueryResult};
 use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl, SimpleAsyncConnection as _};
-use diesel_typed_ids::{EqAnyRaw as _, raw};
-use refused::{AuthorId, BookId, authors, books};
+use diesel_typed_ids::{EqAnyRaw as _, UuidV7, raw};
+use refused::{AuthorId, BookId, EventId, SessionId, authors, books, events, sessions};
+use uuid::Uuid;
 
 struct World {
     conn: AsyncPgConnection,
@@ -37,7 +38,12 @@ async fn world() -> World {
          name text NOT NULL); \
          CREATE TEMP TABLE books (id int GENERATED ALWAYS AS IDENTITY (START 7) PRIMARY KEY, \
          author_id int NOT NULL REFERENCES authors, sequel_of int REFERENCES books, \
-         pages int NOT NULL);",
+         pages int NOT NULL); \
+         CREATE TEMP TABLE events (id bigint GENERATED ALWAYS AS IDENTITY (START 5000000000) \
+         PRIMARY KEY, caused_by bigint REFERENCES events, book_id int NOT NULL REFERENCES books); \
+         CREATE DOMAIN pg_temp.uuidv7 AS uuid CHECK (substring(VALUE::text, 15, 1) = '7'); \
+         CREATE TEMP TABLE sessions (id pg_temp.uuidv7 PRIMARY KEY, \
+         parent pg_temp.uuidv7 REFERENCES sessions);",
     )
     .await
     .expect("tables");
@@ -199,28 +205,129 @@ async fn an_update_by_raw_number_returns_the_id() {
     assert_eq!(updated, world.first);
 }
 
-/// A schema on its way: `books` is retyped, and this table's column is not yet.
-#[cfg(feature = "integer-columns")]
+/// A schema on its way: the tables of the ids are typed, and this one's columns are not yet.
+#[cfg(feature = "plain-columns")]
 #[tokio::test]
-async fn an_id_still_reads_and_binds_an_integer_column() {
+async fn an_id_still_reads_and_binds_a_plain_column() {
     diesel::table! {
         loans (id) {
             id -> Integer,
             book_id -> Integer,
+            event_id -> Nullable<BigInt>,
+            session_id -> Uuid,
         }
     }
 
     let mut world = world().await;
+    let key = UuidV7::try_from(Uuid::now_v7()).expect("a version 7");
+    let session: SessionId = diesel::insert_into(sessions::table)
+        .values(sessions::id.eq(raw(key)))
+        .returning(sessions::id)
+        .get_result(&mut world.conn)
+        .await
+        .expect("session");
     world
         .conn
-        .batch_execute("CREATE TEMP TABLE loans (id int PRIMARY KEY, book_id int NOT NULL)")
+        .batch_execute(
+            "CREATE TEMP TABLE loans (id int PRIMARY KEY, book_id int NOT NULL, \
+             event_id bigint, session_id uuid NOT NULL)",
+        )
         .await
         .expect("table");
-    let lent: BookId = diesel::insert_into(loans::table)
-        .values((loans::id.eq(1), loans::book_id.eq(world.second)))
-        .returning(loans::book_id)
+    let lent: (BookId, Option<EventId>, SessionId) = diesel::insert_into(loans::table)
+        .values((
+            loans::id.eq(1),
+            loans::book_id.eq(world.second),
+            loans::event_id.eq(None::<EventId>),
+            loans::session_id.eq(session),
+        ))
+        .returning((loans::book_id, loans::event_id, loans::session_id))
         .get_result(&mut world.conn)
         .await
         .expect("loan");
-    assert_eq!(lent, world.second);
+    assert_eq!(lent, (world.second, None, session));
+}
+
+#[tokio::test]
+async fn a_bigint_id_reads_filters_joins_and_aggregates() {
+    let mut world = world().await;
+    let event = async |conn: &mut AsyncPgConnection, caused_by: Option<EventId>| {
+        diesel::insert_into(events::table)
+            .values((
+                events::caused_by.eq(caused_by),
+                events::book_id.eq(world.first),
+            ))
+            .returning(events::id)
+            .get_result::<EventId>(conn)
+            .await
+            .expect("event")
+    };
+    let first = event(&mut world.conn, None).await;
+    let second = event(&mut world.conn, Some(first)).await;
+    assert_eq!(*first, 5_000_000_000_i64);
+    assert_eq!(format!("{first:?}"), "EventId(5000000000)");
+
+    let caused: Vec<(EventId, BookId)> = events::table
+        .inner_join(books::table)
+        .filter(events::caused_by.eq(raw(5_000_000_000)))
+        .select((events::id, books::id))
+        .load(&mut world.conn)
+        .await
+        .expect("a join by a raw number");
+    assert_eq!(caused, [(second, world.first)]);
+    let listed: Vec<EventId> = events::table
+        .filter(events::id.eq_any_raw(&[1, *second]))
+        .select(events::id)
+        .load(&mut world.conn)
+        .await
+        .expect("a list");
+    assert_eq!(listed, [second]);
+    let newest: Option<EventId> = events::table
+        .select(max(events::id))
+        .first(&mut world.conn)
+        .await
+        .expect("max");
+    assert_eq!(newest, Some(second));
+}
+
+#[tokio::test]
+async fn a_uuid_id_reads_and_filters_a_domain_column() {
+    let mut world = world().await;
+    let key = || UuidV7::try_from(Uuid::now_v7()).expect("a version 7");
+    let session = async |conn: &mut AsyncPgConnection, key: UuidV7, parent: Option<SessionId>| {
+        diesel::insert_into(sessions::table)
+            .values((sessions::id.eq(raw(key)), sessions::parent.eq(parent)))
+            .returning(sessions::id)
+            .get_result::<SessionId>(conn)
+            .await
+            .expect("session")
+    };
+    let (one, two) = (key(), key());
+    let first = session(&mut world.conn, one, None).await;
+    let second = session(&mut world.conn, two, Some(first)).await;
+    assert_eq!((*first, *second), (one, two));
+    assert_eq!(format!("{first:?}"), format!("SessionId({one})"));
+
+    let child: SessionId = sessions::table
+        .filter(sessions::parent.eq(raw(one)))
+        .select(sessions::id)
+        .first(&mut world.conn)
+        .await
+        .expect("by a raw key");
+    assert_eq!(child, second);
+    let found: Vec<SessionId> = sessions::table
+        .filter(sessions::id.eq_any_raw(&[two, key()]))
+        .select(sessions::id)
+        .load(&mut world.conn)
+        .await
+        .expect("a list");
+    assert_eq!(found, [second]);
+    let both: Vec<SessionId> = sessions::table
+        .filter(sessions::id.eq_any(vec![first, second]))
+        .order(sessions::id)
+        .select(sessions::id)
+        .load(&mut world.conn)
+        .await
+        .expect("ids");
+    assert_eq!(both, [first, second]);
 }

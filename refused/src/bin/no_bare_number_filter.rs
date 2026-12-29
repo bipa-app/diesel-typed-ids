@@ -1,4 +1,4 @@
-//! error[E0277]: the trait bound `{integer}: AsExpression<diesel_typed_ids::id::IdSql<BookId>>` is not satisfied
+//! error[E0277]: the trait bound `{integer}: AsExpression<diesel_typed_ids::id::IdSql<BookId, Integer>>` is not satisfied
 
 use diesel::{connection::LoadConnection, pg::Pg, prelude::*};
 use refused::{BookId, books};

@@ -1,13 +1,25 @@
 //! The tables the tests read, and in `src/bin` the code that must not compile.
 
-diesel_typed_ids::ids! { AuthorId, BookId }
+use diesel::sql_types::SqlType;
+use diesel_typed_ids::{ColumnType, UuidV7};
+
+diesel_typed_ids::ids! { AuthorId, BookId, EventId: i64, SessionId: UuidV7 }
+
+/// A domain over `uuid`, as `diesel print-schema` declares it.
+#[derive(SqlType)]
+#[diesel(postgres_type(name = "uuidv7"))]
+pub struct Uuidv7;
+
+impl ColumnType for Uuidv7 {
+    type Base = diesel::sql_types::Uuid;
+}
 
 diesel::table! {
     use diesel::sql_types::*;
     use super::sql;
 
     authors (id) {
-        id -> sql::AuthorId,
+        id -> sql::AuthorId<Int4>,
         name -> Text,
     }
 }
@@ -17,12 +29,34 @@ diesel::table! {
     use super::sql;
 
     books (id) {
-        id -> sql::BookId,
-        author_id -> sql::AuthorId,
-        sequel_of -> Nullable<sql::BookId>,
+        id -> sql::BookId<Int4>,
+        author_id -> sql::AuthorId<Int4>,
+        sequel_of -> Nullable<sql::BookId<Int4>>,
         pages -> Integer,
     }
 }
 
+diesel::table! {
+    use diesel::sql_types::*;
+    use super::sql;
+
+    events (id) {
+        id -> sql::EventId<Int8>,
+        caused_by -> Nullable<sql::EventId<Int8>>,
+        book_id -> sql::BookId<Int4>,
+    }
+}
+
+diesel::table! {
+    use diesel::sql_types::*;
+    use super::{Uuidv7, sql};
+
+    sessions (id) {
+        id -> sql::SessionId<Uuidv7>,
+        parent -> Nullable<sql::SessionId<Uuidv7>>,
+    }
+}
+
 diesel::joinable!(books -> authors (author_id));
-diesel::allow_tables_to_appear_in_same_query!(authors, books);
+diesel::joinable!(events -> books (book_id));
+diesel::allow_tables_to_appear_in_same_query!(authors, books, events, sessions);

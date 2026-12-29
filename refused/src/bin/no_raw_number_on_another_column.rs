@@ -1,4 +1,4 @@
-//! error[E0277]: the trait bound `Raw: AsExpression<Integer>` is not satisfied
+//! error[E0277]: the trait bound `Raw<{integer}>: AsExpression<Integer>` is not satisfied
 
 use diesel::{connection::LoadConnection, pg::Pg, prelude::*};
 use diesel_typed_ids::raw;

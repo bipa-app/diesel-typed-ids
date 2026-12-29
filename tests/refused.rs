@@ -1,7 +1,7 @@
 //! What must not compile: each binary of `refused`. Its first line is the error it stops on, and
 //! every error it gives is on a line marked `// refused`, at its end or, where rustfmt moves it, below.
-//! With `integer-columns` on, an `Integer` reads into an id by design.
-#![cfg(not(feature = "integer-columns"))]
+//! With `plain-columns` on, a plain `Integer` reads into an id by design.
+#![cfg(not(feature = "plain-columns"))]
 
 use std::{collections::BTreeMap, path::Path, process::Command};
 

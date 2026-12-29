@@ -1,10 +1,13 @@
 //! Row ids that only a Diesel read creates, with a SQL type per table.
 //!
 //! [`Id<R>`](Id) proves that a row was read: its field is private and the crate has no constructor.
-//! [`IdSql<R>`](IdSql) is an `int4` in the database and a type of its own in Rust, so a column of
-//! one table neither reads into another table's id nor compares with it.
+//! [`IdSql<R, C>`](IdSql) is the type of a column that holds one and that is a `C` in the database.
+//! So a column of one table neither reads into another table's id nor compares with it.
 //!
-//! A number from outside (a request field, a message payload) filters through [`raw`] or
+//! An id holds a [`Key`], an `i32` unless [`ids!`] says otherwise. A column says its own type, and a
+//! domain says with [`ColumnType`] what it is over. If the two don't fit, the schema doesn't compile.
+//!
+//! A key from outside (a request field, a message payload) filters through [`raw`] or
 //! [`EqAnyRaw::eq_any_raw`], which have no way into a `SELECT` list; the query returns the id.
 //!
 //! ```
@@ -13,33 +16,45 @@
 //! diesel::table! {
 //!     use diesel::sql_types::*;
 //!     use super::sql;
-//!     books (id) { id -> sql::BookId, author_id -> sql::AuthorId, }
+//!     books (id) { id -> sql::BookId<Int4>, author_id -> sql::AuthorId<Int4>, }
 //! }
 //! # fn main() {}
 //! ```
 
 mod id;
+mod key;
 mod raw;
+#[cfg(feature = "uuid")]
+mod uuid_key;
 
 #[cfg(feature = "serde")]
 pub use id::SerializedRow;
-pub use id::{Id, IdSql, Row};
+pub use id::{Holds, Id, IdSql, KeySql, Row};
+pub use key::{BaseType, ColumnType, Key};
 pub use raw::{AnyRaw, EqAnyRaw, IdColumn, Raw, RawBind, raw};
+#[cfg(feature = "uuid")]
+pub use uuid_key::{NotAKey, UuidV4, UuidV7};
 
 /// Declares ids: for each name, the alias `Name` of its [`Id`], the row `row::Name` and the column
 /// type `sql::Name`.
+///
+/// An id holds an `i32`, or the [`Key`] after its name:
+///
+/// ```
+/// diesel_typed_ids::ids! { BookId, EventId: i64 }
+/// # fn main() {}
+/// ```
+///
+/// A column says what it is in the database as well, `sql::EventId<Int8>`. That is a SQL type only if
+/// an `Int8` can hold the key, so a schema and its `ids!` that disagree don't compile.
 #[macro_export]
 macro_rules! ids {
-    ($($id:ident),+ $(,)?) => {
+    ($($id:ident $(: $key:ty)?),+ $(,)?) => {
         /// The row each id belongs to: a type parameter, never a value.
         pub mod row {
             $(
                 #[allow(missing_docs, missing_debug_implementations)]
                 pub enum $id {}
-
-                impl $crate::Row for $id {
-                    const ID: &'static str = stringify!($id);
-                }
             )+
         }
 
@@ -47,13 +62,21 @@ macro_rules! ids {
         pub mod sql {
             $(
                 #[allow(missing_docs)]
-                pub type $id = $crate::IdSql<super::row::$id>;
+                pub type $id<Column> = $crate::IdSql<super::row::$id, Column>;
             )+
         }
 
         $(
+            impl $crate::Row for row::$id {
+                type Key = $crate::ids!(@key $($key)?);
+
+                const ID: &'static str = stringify!($id);
+            }
+
             #[allow(missing_docs)]
             pub type $id = $crate::Id<row::$id>;
         )+
     };
+    (@key) => { i32 };
+    (@key $key:ty) => { $key };
 }

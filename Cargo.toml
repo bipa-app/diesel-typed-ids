@@ -11,21 +11,26 @@ description = "Row ids that only a Diesel read creates, with a SQL type per tabl
 repository = "https://github.com/bipa-app/diesel-typed-ids"
 
 [features]
-# `serde::Serialize` for the ids whose row is a `SerializedRow`.
-serde = ["dep:serde"]
-# Also reads and binds ids as plain `Integer`, for a schema whose columns move one table at a time.
-# While it is on, `select(7)` reads into an id again.
-integer-columns = []
+# `Serialize` for the ids whose row is a `SerializedRow`, and `Deserialize` for the UUID keys. An id
+# never deserializes.
+serde = ["dep:serde", "uuid?/serde"]
+# The keys `Uuid`, `UuidV4` and `UuidV7`.
+uuid = ["dep:uuid", "diesel/uuid"]
+# Also reads and binds ids as the plain type of their key, for a schema whose columns move one table
+# at a time. While it is on, `select(7)` reads into an id again.
+plain-columns = []
 
 [dependencies]
 diesel = { version = "2.4.1", default-features = false, features = ["postgres_backend"] }
 serde = { version = "1", default-features = false, optional = true }
+uuid = { version = "1", default-features = false, optional = true }
 
 [dev-dependencies]
 diesel-async = { version = "0.10.1", default-features = false, features = ["postgres"] }
 refused = { path = "refused" }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt"] }
+uuid = { version = "1", features = ["v4", "v7"] }
 
 [lints.rust]
 unsafe_code = "forbid"
