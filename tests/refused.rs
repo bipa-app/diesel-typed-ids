@@ -77,7 +77,7 @@ fn no_code_makes_or_mistakes_an_id() {
             .collect();
         for refusal in &found {
             assert!(
-                refusal.lines.iter().all(|line| marked.contains(line)),
+                !refusal.lines.is_empty() && refusal.lines.iter().all(|line| marked.contains(line)),
                 "{name}: {} is on {:?}, and {marked:?} are marked",
                 refusal.text,
                 refusal.lines
