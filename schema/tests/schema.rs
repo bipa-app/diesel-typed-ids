@@ -110,6 +110,75 @@ fn a_column_without_a_key_moves_when_the_config_names_it() {
 }
 
 #[test]
+fn a_table_of_another_namespace_is_left_alone() {
+    let audit = r#"
+pub mod audit {
+    diesel::table! {
+        #[sql_name = "loans"]
+        audit.books (id) {
+            id -> Int4,
+            #[sql_name = "book_id"]
+            book -> Int4,
+        }
+    }
+}
+"#;
+    let config = config("[tables]\nbooks = \"BookId\"");
+    let typed = typed_columns(&config, &keys()).expect("typed");
+    let out = retype(&config, &format!("{audit}{GENERATED}"), &typed).expect("retyped");
+    assert!(out.starts_with(audit));
+    assert_eq!(changed(&out[audit.len()..]).len(), 3);
+    assert_eq!(
+        retype(&config, audit, &typed)
+            .expect_err("refused")
+            .to_string(),
+        "the schema has no column books.id"
+    );
+}
+
+#[test]
+fn a_key_to_another_column_is_no_link_to_the_id() {
+    let mut keys = keys();
+    keys.push((
+        Column::new("authors", "name"),
+        Column::new("books", "pages"),
+    ));
+    let out = run("[tables]\nbooks = \"BookId\"", &keys).expect("typed");
+    assert_eq!(changed(&out).len(), 3);
+}
+
+#[test]
+fn a_schema_it_cannot_read_is_refused() {
+    let config = config("[tables]\nbooks = \"BookId\"");
+    let typed = typed_columns(&config, &keys()).expect("typed");
+    let error = |from: &str, to: &str| {
+        assert_eq!(GENERATED.matches(from).count(), 1);
+        retype(&config, &GENERATED.replace(from, to), &typed)
+            .expect_err("refused")
+            .to_string()
+    };
+    assert_eq!(
+        error("    authors (id) {", "    authors (id)\n    {"),
+        "line 12: a table! without a table this can read"
+    );
+    assert_eq!(
+        error("sequel_of -> Nullable<Int4>,", "sequel_of: Nullable<Int4>,"),
+        "line 17: no column of books: sequel_of: Nullable<Int4>,"
+    );
+    assert_eq!(
+        error(
+            "        author_id -> Int4,\n        sequel_of -> Nullable<Int4>,\n",
+            ""
+        ),
+        "the schema has no column books.sequel_of"
+    );
+    assert_eq!(
+        error("book_id -> Int4,", "book_id -> Int8,"),
+        "loans.book_id is Int8, and not an Int4"
+    );
+}
+
+#[test]
 fn what_is_unclear_is_refused() {
     let books = "[tables]\nbooks = \"BookId\"";
     assert_eq!(
@@ -153,12 +222,15 @@ fn keys_come_from_the_database_column_by_column() {
     let mut tx = client.transaction().expect("transaction");
     let namespace = "typed_schema_test";
     tx.batch_execute(&format!(
-        "CREATE SCHEMA {namespace}; SET LOCAL search_path TO {namespace}; \
+        "CREATE SCHEMA {namespace}; CREATE SCHEMA {namespace}_audit; \
+         CREATE TABLE {namespace}_audit.accounts (id int PRIMARY KEY); \
+         SET LOCAL search_path TO {namespace}; \
          CREATE TABLE accounts (id int PRIMARY KEY, code text UNIQUE); \
+         CREATE TABLE trails (audit_id int REFERENCES {namespace}_audit.accounts); \
          CREATE TABLE members (id int PRIMARY KEY, account_id int NOT NULL REFERENCES accounts, \
                                UNIQUE (id, account_id)); \
          CREATE TABLE votes (member_id int NOT NULL, account_id int NOT NULL, \
-                             code text REFERENCES accounts (code), \
+                             code text REFERENCES accounts (code), wide bigint REFERENCES accounts, \
                              FOREIGN KEY (member_id, account_id) REFERENCES members (id, account_id));"
     ))
     .expect("tables");
@@ -171,9 +243,11 @@ fn keys_come_from_the_database_column_by_column() {
         [
             "members.account_id -> accounts.id",
             "votes.account_id -> members.account_id",
+            "votes.code -> accounts.code",
             "votes.member_id -> members.id",
+            "votes.wide -> accounts.id",
         ],
-        "a composite key pairs its columns, and a text key is no id"
+        "a composite key pairs its columns, any type counts, and a key to another namespace does not"
     );
     let config = config("[tables]\naccounts = \"AccountId\"\nmembers = \"MemberId\"");
     let typed: BTreeMap<String, String> = typed_columns(&config, &keys)
@@ -187,6 +261,7 @@ fn keys_come_from_the_database_column_by_column() {
         ("members.id", "MemberId"),
         ("votes.account_id", "AccountId"),
         ("votes.member_id", "MemberId"),
+        ("votes.wide", "AccountId"),
     ];
     assert_eq!(
         typed,

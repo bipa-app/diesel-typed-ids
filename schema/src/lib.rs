@@ -39,13 +39,33 @@ impl Column {
     }
 }
 
+impl Config {
+    /// The `[columns]`, each with the `id` it holds.
+    fn unkeyed(&self) -> Result<Vec<(Column, Column)>> {
+        self.columns
+            .iter()
+            .map(|(column, table)| {
+                ensure!(
+                    self.tables.contains_key(table),
+                    "[columns] {column} names {table}, which [tables] does not list"
+                );
+                let (from, name) = column
+                    .split_once('.')
+                    .with_context(|| format!("[columns] {column} is not \"table.column\""))?;
+                Ok((Column::new(from, name), Column::new(table, "id")))
+            })
+            .collect()
+    }
+}
+
 impl std::fmt::Display for Column {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}.{}", self.table, self.name)
     }
 }
 
-/// The `int4` foreign keys of the namespace, column by column: which column points to which.
+/// The foreign keys within the namespace, column by column: which column points to which. Of any
+/// type, so a link through a wider column is refused by name and not lost.
 pub fn foreign_keys(
     client: &mut impl postgres::GenericClient,
     namespace: &str,
@@ -63,7 +83,7 @@ pub fn foreign_keys(
          JOIN pg_attribute to_column \
            ON to_column.attrelid = target.oid AND to_column.attnum = pair.to_key \
          WHERE pg_constraint.contype = 'f' AND pg_namespace.nspname = $1 \
-           AND from_column.atttypid = 'int4'::regtype \
+           AND target.relnamespace = pg_namespace.oid \
          ORDER BY 1, 2, 3, 4",
         &[&namespace],
     )?;
@@ -91,15 +111,8 @@ pub fn typed_columns(
     for (from, to) in foreign_keys {
         link(from, to);
     }
-    for (column, table) in &config.columns {
-        ensure!(
-            config.tables.contains_key(table),
-            "[columns] {column} names {table}, which [tables] does not list"
-        );
-        let (from, name) = column
-            .split_once('.')
-            .with_context(|| format!("[columns] {column} is not \"table.column\""))?;
-        link(&Column::new(from, name), &Column::new(table, "id"));
+    for (column, id) in config.unkeyed()? {
+        link(&column, &id);
     }
 
     let mut typed = BTreeMap::<Column, (String, String)>::new();
@@ -127,6 +140,15 @@ pub fn typed_columns(
         .collect())
 }
 
+/// Where a line of `print-schema` stands, by the indent of its `table!`.
+enum Place {
+    Outside,
+    /// In a `table!` whose name has not come yet.
+    Opened(usize),
+    /// Among the columns of a table; `None` for one of another namespace.
+    Columns(usize, Option<String>),
+}
+
 /// `generated`, the output of `diesel print-schema`, with those columns typed.
 pub fn retype(
     config: &Config,
@@ -134,52 +156,72 @@ pub fn retype(
     typed: &BTreeMap<Column, String>,
 ) -> Result<String> {
     let mut out = String::with_capacity(generated.len());
-    let mut seen = BTreeSet::new();
-    let mut table = None::<String>;
+    let (mut tables, mut seen) = (BTreeSet::new(), BTreeSet::new());
+    let mut place = Place::Outside;
     let mut sql_name = None::<String>;
-    for line in generated.split_inclusive('\n') {
-        let text = line.trim_end();
-        let depth = text.len() - text.trim_start().len();
-        let text = text.trim_start();
-        if let Some(name) = text
-            .strip_prefix("#[sql_name = \"")
-            .and_then(|rest| rest.strip_suffix("\"]"))
-        {
-            sql_name = Some(name.to_owned());
-        } else if depth == 4 && text.ends_with(") {") {
-            let name = text.split([' ', '(']).next().unwrap_or(text);
-            let name = name.rsplit('.').next().unwrap_or(name);
-            table = Some(sql_name.take().unwrap_or_else(|| name.to_owned()));
-        } else if depth == 4 && text == "}" {
-            table = None;
-        } else if let (8, Some(table), Some((name, rest))) =
-            (depth, &table, text.split_once(" -> "))
-        {
-            let name = sql_name.take().unwrap_or_else(|| name.to_owned());
-            let column = Column::new(table, &name);
-            if let Some(id) = typed.get(&column) {
-                let path = format!("{}::{id}", config.types);
-                let typed = match rest {
-                    "Int4," => format!("{path},"),
-                    "Nullable<Int4>," => format!("Nullable<{path}>,"),
-                    other => bail!("{column} is {other} and not an Int4"),
-                };
-                out.push_str(&line.replacen(&format!("-> {rest}"), &format!("-> {typed}"), 1));
-                seen.insert(column);
-                continue;
+    for (number, line) in generated.split_inclusive('\n').enumerate() {
+        let trimmed = line.trim_end();
+        let text = trimmed.trim_start();
+        let indent = trimmed.len() - text.len();
+        if text.starts_with("#[") || text.starts_with("//") {
+            if let Some(name) = text
+                .strip_prefix("#[sql_name = \"")
+                .and_then(|rest| rest.strip_suffix("\"]"))
+            {
+                sql_name = Some(name.to_owned());
             }
+            out.push_str(line);
+            continue;
+        }
+        let renamed = sql_name.take();
+        match &place {
+            Place::Outside if text.ends_with("table! {") => place = Place::Opened(indent),
+            Place::Opened(start) if indent == start + 4 && text.ends_with(") {") => {
+                let name = text.split([' ', '(']).next().unwrap_or(text);
+                // `audit.books` is no table of the namespace whose keys were read.
+                let table =
+                    (!name.contains('.')).then(|| renamed.unwrap_or_else(|| name.to_owned()));
+                tables.extend(table.clone());
+                place = Place::Columns(*start, table);
+            }
+            Place::Opened(start) if indent <= *start && !text.is_empty() => {
+                bail!(
+                    "line {}: a table! without a table this can read",
+                    number + 1
+                );
+            }
+            Place::Columns(start, _) if indent == *start && text == "}" => place = Place::Outside,
+            Place::Columns(start, Some(table)) if indent == start + 8 => {
+                let (name, rest) = text.split_once(" -> ").with_context(|| {
+                    format!("line {}: no column of {table}: {text}", number + 1)
+                })?;
+                let column = Column::new(table, &renamed.unwrap_or_else(|| name.to_owned()));
+                if let Some(id) = typed.get(&column) {
+                    let path = format!("{}::{id}", config.types);
+                    let retyped = match rest {
+                        "Int4," => format!("{path},"),
+                        "Nullable<Int4>," => format!("Nullable<{path}>,"),
+                        other => bail!("{column} is {other} and not an Int4"),
+                    };
+                    out.push_str(&line.replacen(rest, &retyped, 1));
+                    seen.insert(column);
+                    continue;
+                }
+            }
+            _ => {}
         }
         out.push_str(line);
     }
-    for table in config.tables.keys() {
-        let id = Column::new(table, "id");
-        ensure!(seen.contains(&id), "the schema has no column {id}");
-    }
-    for column in config.columns.keys() {
-        ensure!(
-            seen.iter().any(|seen| seen.to_string() == *column),
-            "the schema has no column {column}"
-        );
+
+    let listed = config.tables.keys().map(|table| Column::new(table, "id"));
+    let unkeyed = config.unkeyed()?.into_iter().map(|(column, _)| column);
+    // A table that `print-schema` was told to leave out is no fault; a column of one it wrote is.
+    let linked = typed
+        .keys()
+        .filter(|column| tables.contains(&column.table))
+        .cloned();
+    for column in listed.chain(unkeyed).chain(linked) {
+        ensure!(seen.contains(&column), "the schema has no column {column}");
     }
     Ok(out)
 }
