@@ -58,7 +58,37 @@ books::table.filter(books::id.eq_any_raw(&request.book_ids))
 
 ## Moving a schema over
 
-A table's `id` and the columns that point to it change type together, because Diesel compares and joins only equal types. The `integer-columns` feature lets an id also read and bind plain `Integer` columns, so tables can move one at a time. While it is on, `select(7)` reads into an id again; turn it off when the last column has moved. Cargo turns a feature on for the whole build when any crate in it asks, so check with `cargo tree --edges features --invert diesel-typed-ids`.
+A table's `id` and the columns that point to it change type together, because Diesel compares and joins only equal types. `typed-schema` finds those columns through the foreign keys and types them in the output of `diesel print-schema`:
+
+```sh
+diesel print-schema | DATABASE_URL=… typed-schema typed-ids.toml > src/schema.rs
+```
+
+```toml
+# The `sql` module that `ids!` declares, as schema.rs names it.
+types = "crate::ids::sql"
+
+# The tables that moved, and their ids. The rest stay as Diesel wrote them.
+[tables]
+books = "BookId"
+
+# Columns that hold a moved table's id by the word of this file, where the
+# database has no key that says so.
+[columns]
+"loans.legacy_book" = "books"
+```
+
+It changes the ids' `Int4`s and nothing else. Diesel's own parser of `table!` and `view!` reads the file, so any layout will do, a hand-written one too.
+
+It refuses what is unclear, and lists every refusal at once:
+
+- a listed table, or a column that holds its id, which the schema doesn't have;
+- a column that holds a typed id and isn't an `Int4`;
+- an `id` that is also another table's id: one row, two names. If they are the same on purpose, as a view's is, say so in `[columns]`.
+
+It reads `public`. For another schema of the database, add `namespace = "audit"` to the file.
+
+The `integer-columns` feature lets an id also read and bind plain `Integer` columns, for one whose columns can't all move at once. While it is on, `select(7)` reads into an id again. Cargo turns a feature on for the whole build when any crate in it asks, so check with `cargo tree --edges features --invert diesel-typed-ids`.
 
 ## Tests
 
