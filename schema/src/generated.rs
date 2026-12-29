@@ -122,7 +122,7 @@ impl<'a> Generated<'a> {
         let linked = ids
             .columns()
             .filter(|column| tables.contains(&column.table));
-        let expected: BTreeSet<_> = ids.named().chain(linked).collect();
+        let expected: BTreeSet<_> = ids.required().chain(linked).collect();
         expected
             .difference(&columns)
             .map(|column| Refusal::Missing((*column).clone()))
@@ -238,6 +238,21 @@ diesel::joinable!(books -> authors (author_id));
         assert_eq!(
             with(SOURCE, "public", "\"books.type\" = \"books\""),
             Ok(expected)
+        );
+    }
+
+    #[test]
+    fn a_place_counts_bytes_and_not_characters() {
+        let source = SOURCE
+            .replace("/// Paper only.", "/// Só em papel — 本 ✓")
+            .replace(
+                "id -> Int4,\n        #",
+                "/* é */ id -> Int4, // número\n        #",
+            );
+        assert!(!source.is_ascii());
+        assert_eq!(
+            with(&source, "public", ""),
+            Ok(source.replacen("id -> Int4", "id -> ids::sql::BookId", 1))
         );
     }
 

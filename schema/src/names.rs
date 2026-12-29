@@ -118,8 +118,8 @@ impl FromStr for Column {
     type Err = String;
 
     fn from_str(text: &str) -> Result<Self, String> {
-        match text.split_once('.') {
-            Some((table, name)) if !table.is_empty() && !name.is_empty() => Ok(Self {
+        match text.split('.').collect::<Vec<_>>()[..] {
+            [table, name] if !table.is_empty() && !name.is_empty() => Ok(Self {
                 table: table.to_owned().into(),
                 name: name.to_owned(),
             }),
@@ -152,7 +152,7 @@ mod tests {
             SqlModule::try_from("crate::".to_owned()),
             Err("\"crate::\" is not a Rust path".to_owned())
         );
-        for text in ["books", "books.", ".id"] {
+        for text in ["books", "books.", ".id", "audit.books.id"] {
             assert!(text.parse::<Column>().is_err(), "{text}");
         }
     }

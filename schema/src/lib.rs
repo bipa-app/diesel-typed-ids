@@ -5,10 +5,10 @@
 //! columns of one type.
 //!
 //! ```text
-//! Config ─┬─────────────┐
-//!         ├─> Links ──> Assignment ──┐
-//! foreign keys ─┘                    ├─> the schema, typed
-//! print-schema ─────> Generated ─────┘
+//! foreign keys, [columns] ──> Links ─┐
+//!                                    ├─> Assignment ─┐
+//! [tables] ──────────────────────────┘               ├─> the schema, typed
+//! print-schema ──────────────────────> Generated ────┘
 //! ```
 
 mod assignment;

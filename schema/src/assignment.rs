@@ -12,8 +12,8 @@ use std::collections::BTreeMap;
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Assignment {
     ids: BTreeMap<Column, IdName>,
-    /// The columns the config names itself.
-    named: Vec<Column>,
+    /// The columns that the config names, which the schema has to have.
+    required: Vec<Column>,
 }
 
 impl Assignment {
@@ -35,8 +35,8 @@ impl Assignment {
                 }
             }
         }
-        let named = config.named_columns().collect();
-        Refusals::unless_any(refusals, Self { ids, named })
+        let required = config.named_columns().collect();
+        Refusals::unless_any(refusals, Self { ids, required })
     }
 
     /// The id the column holds, if it is typed.
@@ -50,9 +50,9 @@ impl Assignment {
         self.ids.keys()
     }
 
-    /// Those of them that the config names, and not only a foreign key.
-    pub fn named(&self) -> impl Iterator<Item = &Column> {
-        self.named.iter()
+    /// The columns that the schema has to have, because the config names them.
+    pub fn required(&self) -> impl Iterator<Item = &Column> {
+        self.required.iter()
     }
 }
 
