@@ -54,6 +54,7 @@ books::table.filter(books::id.eq_any_raw(&request.book_ids))
 
 - Hand-written SQL: `sql::<sql::BookId>("7")` and `sql_query` with `QueryableByName` say what type they return, and Diesel believes them.
 - `raw` as the value of an insert or an update. The foreign key checks the row there.
+- Bytes written by hand: `BookId::from_sql(PgValue::new(…))`. Diesel keeps `PgValue::new` behind a feature, and `diesel-async` turns that feature on. No types can close this, because decoding is how an id is read; refuse `PgValue::new` in review or with a lint.
 
 ## Moving a schema over
 
