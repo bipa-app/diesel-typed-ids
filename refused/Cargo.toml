@@ -10,4 +10,4 @@ doctest = false
 
 [dependencies]
 diesel = { version = "2.4.1", default-features = false, features = ["postgres_backend"] }
-diesel-typed-ids = { path = ".." }
+diesel-typed-ids = { path = "..", features = ["uuid"] }

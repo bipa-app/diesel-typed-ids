@@ -84,9 +84,9 @@ impl Default for Namespace {
 }
 
 impl SqlModule {
-    /// The SQL type of the columns that hold this id.
-    pub(crate) fn sql_type(&self, id: &IdName) -> String {
-        format!("{self}::{id}")
+    /// The SQL type of a column of the type `plain` that holds this id.
+    pub(crate) fn sql_type(&self, id: &IdName, plain: &str) -> String {
+        format!("{self}::{id}<{plain}>")
     }
 }
 

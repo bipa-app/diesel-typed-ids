@@ -1,4 +1,4 @@
-//! error[E0277]: cannot deserialize a value of the database type `diesel_typed_ids::id::IdSql<AuthorId>` as `diesel_typed_ids::id::Id<BookId>`
+//! error[E0277]: cannot deserialize a value of the database type `diesel_typed_ids::id::IdSql<AuthorId, Integer>` as `diesel_typed_ids::id::Id<BookId>`
 
 use diesel::{connection::LoadConnection, pg::Pg, prelude::*};
 use refused::{BookId, books};

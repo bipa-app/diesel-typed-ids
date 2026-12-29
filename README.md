@@ -5,37 +5,61 @@ Row ids that only a Diesel read creates, with a SQL type per table. It works bes
 An id type proves something: that a query read the row. `struct ContractId(i32)` proves nothing, because anyone who can edit its module can write a constructor, and because every `int4` column has the same SQL type, so any of them reads into any id. Here both are compile errors.
 
 ```rust
-diesel_typed_ids::ids! { AuthorId, BookId }
+use diesel_typed_ids::UuidV7;
+
+diesel_typed_ids::ids! { AuthorId, BookId, EventId: i64, SessionId: UuidV7 }
 
 diesel::table! {
     use diesel::sql_types::*;
     use super::sql;
 
     books (id) {
-        id -> sql::BookId,
-        author_id -> sql::AuthorId,
-        sequel_of -> Nullable<sql::BookId>,
+        id -> sql::BookId<Int4>,
+        author_id -> sql::AuthorId<Int4>,
+        sequel_of -> Nullable<sql::BookId<Int4>>,
     }
 }
 ```
 
-`BookId` is the id, `sql::BookId` the type of its columns. In the database they stay `int4`: no migration.
+`BookId` is the id, and `sql::BookId<Int4>` the type of an `int4` column that holds one. The database keeps its types: no migration.
+
+## What an id can hold
+
+| In `ids!` | In the database |
+|---|---|
+| `BookId` or `BookId: i32` | `int4` |
+| `EventId: i64` | `int8` |
+| `SessionId: UuidV7`, `UuidV4` or `uuid::Uuid`, with the feature `uuid` | `uuid` |
+
+A `UuidV7` checks the version when it is made and when it is read. A schema that disagrees with `ids!`, such as `sql::EventId<Int4>`, doesn't compile: *a column of the type `Integer` cannot hold an id of `EventId`*.
+
+For a column of a domain, say what the domain is over:
+
+```rust
+impl diesel_typed_ids::ColumnType for schema::sql_types::Uuidv7 {
+    type Base = diesel::sql_types::Uuid;
+}
+```
+
+A project can bring a key type of its own by implementing `Key`.
 
 ## What stops compiling
 
 | Code | Why |
 |---|---|
 | `impl BookId { fn from_wire(…) }`, `impl From<i32> for BookId`, `Id(7, …)` | the type and its private field are in this crate |
-| `diesel::select(7.into_sql::<Integer>())` read as a `BookId` | an `Integer` is no `sql::BookId` |
+| `diesel::select(7.into_sql::<Integer>())` read as a `BookId` | an `Integer` is no `sql::BookId<Int4>` |
 | `books::author_id` read as a `BookId`, or joined with `books::id` | the columns have different types |
 | `books::id.eq(author)` | the same |
 | `books::id.eq(7)` | a number has to say it is unread: `raw(7)` |
+| `events::id.eq(raw(7_i32))`, `sql::EventId<Int4>` | an `EventId` holds an `i64` |
+| `max(sessions::id)` | Postgres orders UUIDs in `max` only from 18 on |
 
 Each row is a case in [`refused/src/bin`](refused/src/bin). CI compiles them and checks that each stops on the error it names, on the lines it marks.
 
-## Numbers from outside
+## Keys from outside
 
-A request field or a message payload is an `i32` until a query returns the id:
+A request field or a message payload is a plain `i32`, `i64` or `UuidV7` until a query returns the id:
 
 ```rust
 use diesel_typed_ids::{EqAnyRaw as _, raw};
@@ -52,8 +76,8 @@ books::table.filter(books::id.eq_any_raw(&request.book_ids))
 
 ## What it does not stop
 
-- Hand-written SQL: `sql::<sql::BookId>("7")` and `sql_query` with `QueryableByName` say what type they return, and Diesel believes them.
-- `raw` as the value of an insert or an update. The foreign key checks the row there.
+- Hand-written SQL: `sql::<sql::BookId<Int4>>("7")` and `sql_query` with `QueryableByName` say what type they return, and Diesel believes them.
+- `raw` as the value of an insert or an update. The foreign key checks the row there. A new UUID id is inserted this way.
 - Bytes written by hand: `BookId::from_sql(PgValue::new(…))`. Diesel keeps `PgValue::new` behind a feature, and `diesel-async` turns that feature on. No types can close this, because decoding is how an id is read; refuse `PgValue::new` in review or with a lint.
 
 ## Moving a schema over
@@ -78,17 +102,17 @@ books = "BookId"
 "loans.legacy_book" = "books"
 ```
 
-It changes the ids' `Int4`s and nothing else. Diesel's own parser of `table!` and `view!` reads the file, so any layout will do, a hand-written one too.
+It puts the id around the type Diesel wrote, `Int8` to `sql::EventId<Int8>`, and changes nothing else. Whether that type can hold the id is for the compiler to say. Diesel's own parser of `table!` and `view!` reads the file, so any layout will do, a hand-written one too.
 
 It refuses what is unclear, and lists every refusal at once:
 
 - a listed table, or a column that holds its id, which the schema doesn't have;
-- a column that holds a typed id and isn't an `Int4`;
+- a column that holds a typed id and more than one value, such as an `Array<Int4>`;
 - an `id` that is also another table's id: one row, two names. If they are the same on purpose, as a view's is, say so in `[columns]`.
 
 It reads `public`. For another schema of the database, add `namespace = "audit"` to the file.
 
-The `integer-columns` feature lets an id also read and bind plain `Integer` columns, for one whose columns can't all move at once. While it is on, `select(7)` reads into an id again. Cargo turns a feature on for the whole build when any crate in it asks, so check with `cargo tree --edges features --invert diesel-typed-ids`.
+The `plain-columns` feature lets an id also read and bind columns of its key's plain type, for one whose columns can't all move at once. While it is on, `select(7)` reads into an id again. Cargo turns a feature on for the whole build when any crate in it asks, so check with `cargo tree --edges features --invert diesel-typed-ids`.
 
 ## Tests
 

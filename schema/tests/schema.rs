@@ -80,9 +80,9 @@ fn a_listed_table_moves_with_every_column_that_leads_to_it() {
     assert_eq!(
         changed(&typed("books = \"BookId\"", &[]).expect("typed")),
         [
-            "id -> Int4, => id -> crate::ids::sql::BookId,",
-            "sequel_of -> Nullable<Int4>, => sequel_of -> Nullable<crate::ids::sql::BookId>,",
-            "book_id -> Int4, => book_id -> crate::ids::sql::BookId,",
+            "id -> Int4, => id -> crate::ids::sql::BookId<Int4>,",
+            "sequel_of -> Nullable<Int4>, => sequel_of -> Nullable<crate::ids::sql::BookId<Int4>>,",
+            "book_id -> Int4, => book_id -> crate::ids::sql::BookId<Int4>,",
         ]
     );
     assert_eq!(typed("", &[]).expect("typed"), SCHEMA);
@@ -98,17 +98,9 @@ fn a_key_to_another_column_is_no_link_to_the_id() {
 }
 
 #[test]
-fn a_link_through_a_wider_column_is_refused_by_name() {
-    assert_eq!(
-        refusals(typed(
-            "books = \"BookId\"",
-            &[("loans.lent_at", "books.id")]
-        )),
-        [Refusal::NotInt4 {
-            column: column("loans.lent_at"),
-            is: "Timestamptz".to_owned(),
-        }]
-    );
+fn a_column_keeps_its_own_type_for_the_compiler_to_judge() {
+    let out = typed("books = \"BookId\"", &[("loans.lent_at", "books.id")]).expect("typed");
+    assert!(out.contains("lent_at -> crate::ids::sql::BookId<Timestamptz>,"));
 }
 
 #[test]

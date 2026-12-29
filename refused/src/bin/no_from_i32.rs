@@ -4,6 +4,7 @@ use refused::BookId;
 
 impl From<i32> for BookId {
     // refused
+
     fn from(_: i32) -> Self {
         unreachable!()
     }

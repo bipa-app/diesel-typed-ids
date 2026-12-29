@@ -23,8 +23,8 @@ pub struct Generated<'a> {
 struct Declared {
     column: Column,
     sql_type: Range<usize>,
-    /// The `Int4` of its type, if it has one.
-    int4: Option<Range<usize>>,
+    /// The type of its one value, inside its `Nullable`, unless it holds more than one.
+    value: Option<Range<usize>>,
 }
 
 impl Declared {
@@ -35,21 +35,19 @@ impl Declared {
                 name: def.sql_name.clone(),
             },
             sql_type: def.tpe.span().byte_range(),
-            int4: int4(&def.tpe).map(|int4| int4.span().byte_range()),
+            value: value(&def.tpe).map(|value| value.span().byte_range()),
         }
     }
 }
 
-/// The `Int4` of an `Int4` or a `Nullable<Int4>`.
-fn int4(sql_type: &syn::TypePath) -> Option<&syn::TypePath> {
+/// The `Int8` of an `Int8` or a `Nullable<Int8>`, and nothing of an `Array<Int8>`.
+fn value(sql_type: &syn::TypePath) -> Option<&syn::TypePath> {
     let last = sql_type.path.segments.last()?;
     match &last.arguments {
-        syn::PathArguments::None if last.ident == "Int4" || last.ident == "Integer" => {
-            Some(sql_type)
-        }
+        syn::PathArguments::None => Some(sql_type),
         syn::PathArguments::AngleBracketed(inner) if last.ident == "Nullable" => {
             match inner.args.first()? {
-                syn::GenericArgument::Type(syn::Type::Path(inner)) => int4(inner),
+                syn::GenericArgument::Type(syn::Type::Path(inner)) => value(inner),
                 _ => None,
             }
         }
@@ -82,28 +80,26 @@ impl<'a> Generated<'a> {
         Ok(Self { source, columns })
     }
 
-    /// The schema with the assigned ids in the place of its `Int4`s, and nothing else changed.
+    /// The schema with each assigned id around the type of its column, and nothing else changed.
+    ///
+    /// Whether that type can hold the id is for the compiler to say, which knows the id's key.
     pub fn with(&self, ids: &Assignment, types: &SqlModule) -> Result<String, Refusals> {
         let mut out = String::with_capacity(self.source.len());
         let mut refusals = self.missing(ids);
         let mut copied = 0;
-        for Declared {
-            column,
-            sql_type,
-            int4,
-        } in &self.columns
-        {
-            match (ids.get(column), int4) {
-                (None, _) => {}
-                (Some(id), Some(int4)) => {
-                    out.push_str(&self.source[copied..int4.start]);
-                    out.push_str(&types.sql_type(id));
-                    copied = int4.end;
-                }
-                (Some(_), None) => refusals.push(Refusal::NotInt4 {
-                    column: column.clone(),
-                    is: self.source[sql_type.clone()].to_owned(),
-                }),
+        for declared in &self.columns {
+            let Some(id) = ids.get(&declared.column) else {
+                continue;
+            };
+            if let Some(value) = &declared.value {
+                out.push_str(&self.source[copied..value.start]);
+                out.push_str(&types.sql_type(id, &self.source[value.clone()]));
+                copied = value.end;
+            } else {
+                refusals.push(Refusal::NotOneValue {
+                    column: declared.column.clone(),
+                    is: self.source[declared.sql_type.clone()].to_owned(),
+                });
             }
         }
         out.push_str(&self.source[copied..]);
@@ -233,8 +229,8 @@ diesel::joinable!(books -> authors (author_id));
     #[test]
     fn only_the_types_of_the_ids_change() {
         let expected = SOURCE
-            .replacen("id -> Int4", "id -> ids::sql::BookId", 1)
-            .replacen("Nullable<Int4>", "Nullable<ids::sql::BookId>", 1);
+            .replacen("id -> Int4", "id -> ids::sql::BookId<Int4>", 1)
+            .replacen("Nullable<Int4>", "Nullable<ids::sql::BookId<Int4>>", 1);
         assert_eq!(
             with(SOURCE, "public", "\"books.type\" = \"books\""),
             Ok(expected)
@@ -252,7 +248,7 @@ diesel::joinable!(books -> authors (author_id));
         assert!(!source.is_ascii());
         assert_eq!(
             with(&source, "public", ""),
-            Ok(source.replacen("id -> Int4", "id -> ids::sql::BookId", 1))
+            Ok(source.replacen("id -> Int4", "id -> ids::sql::BookId<Int4>", 1))
         );
     }
 
@@ -264,17 +260,20 @@ diesel::joinable!(books -> authors (author_id));
             SOURCE.starts_with(public),
             "another namespace is left alone"
         );
-        assert_eq!(audit.matches("id -> ids::sql::BookId").count(), 2);
+        assert_eq!(audit.matches("id -> ids::sql::BookId<Int4>").count(), 2);
     }
 
     #[test]
     fn a_view_and_any_layout_are_read() {
-        let source = "view!{ latest_books{id->Integer,\n\n title->Text} }\ntable!{books(id){id->diesel::sql_types::Int4}}";
+        let source = "view!{ latest_books{id->Uuidv7,\n\n title->Text} }\ntable!{books(id){id->diesel::sql_types::Uuid}}";
         assert_eq!(
             with(source, "public", "\"latest_books.id\" = \"books\""),
             Ok(source
-                .replace("diesel::sql_types::Int4", "ids::sql::BookId")
-                .replace("Integer", "ids::sql::BookId"))
+                .replace(
+                    "diesel::sql_types::Uuid",
+                    "ids::sql::BookId<diesel::sql_types::Uuid>"
+                )
+                .replace("Uuidv7", "ids::sql::BookId<Uuidv7>"))
         );
     }
 
@@ -284,11 +283,10 @@ diesel::joinable!(books -> authors (author_id));
             with(
                 SOURCE,
                 "public",
-                "\"books.title\" = \"books\"\n\"books.tags\" = \"books\"\n\"books.shelf\" = \"books\""
+                "\"books.tags\" = \"books\"\n\"books.shelf\" = \"books\""
             ),
             Err("the schema has no column books.shelf\n\
-                 books.title is Varchar, and not an Int4\n\
-                 books.tags is Array<Nullable<Int4>>, and not an Int4"
+                 books.tags is Array<Nullable<Int4>>, and an id is one value"
                 .to_owned())
         );
     }

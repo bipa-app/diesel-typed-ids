@@ -4,6 +4,7 @@ use refused::BookId;
 
 impl BookId {
     // refused
+
     pub fn from_wire(raw: i32) -> Self {
         Self(raw, std::marker::PhantomData) // refused
     }
