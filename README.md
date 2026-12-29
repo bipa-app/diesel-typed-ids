@@ -72,12 +72,21 @@ types = "crate::ids::sql"
 [tables]
 books = "BookId"
 
-# Columns that hold a moved table's id without a foreign key.
+# Columns that hold a moved table's id by the word of this file, where the
+# database has no key that says so.
 [columns]
 "loans.legacy_book" = "books"
 ```
 
-It refuses what is unclear: a listed table or column the schema doesn't have, a column that isn't an `Int4`, a column that leads to two listed tables, and an `id` that is also another table's id. So is a `table!` it can't read, even when no table is listed. It reads the keys of the `public` schema and leaves tables of other schemas alone.
+It changes the ids' `Int4`s and nothing else. Diesel's own parser of `table!` and `view!` reads the file, so any layout will do, a hand-written one too.
+
+It refuses what is unclear, and lists every refusal at once:
+
+- a listed table, or a column that holds its id, which the schema doesn't have;
+- a column that holds a typed id and isn't an `Int4`;
+- an `id` that is also another table's id: one row, two names. If they are the same on purpose, as a view's is, say so in `[columns]`.
+
+It reads `public`. For another schema of the database, add `namespace = "audit"` to the file.
 
 The `integer-columns` feature lets an id also read and bind plain `Integer` columns, for one whose columns can't all move at once. While it is on, `select(7)` reads into an id again. Cargo turns a feature on for the whole build when any crate in it asks, so check with `cargo tree --edges features --invert diesel-typed-ids`.
 

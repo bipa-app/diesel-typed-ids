@@ -917,8 +917,11 @@ name = "typed-schema"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "diesel_table_macro_syntax",
  "postgres",
+ "proc-macro2",
  "serde",
+ "syn",
  "toml",
 ]
 

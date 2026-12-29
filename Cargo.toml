@@ -39,4 +39,5 @@ pedantic = { level = "warn", priority = -1 }
 [patch.crates-io]
 diesel = { git = "https://github.com/diesel-rs/diesel", rev = "8ebfdc1c215cb02a3466bcfc8ae69e9fefa4b7db" }
 diesel_derives = { git = "https://github.com/diesel-rs/diesel", rev = "8ebfdc1c215cb02a3466bcfc8ae69e9fefa4b7db" }
+diesel_table_macro_syntax = { git = "https://github.com/diesel-rs/diesel", rev = "8ebfdc1c215cb02a3466bcfc8ae69e9fefa4b7db" }
 diesel-async = { git = "https://github.com/diesel-rs/diesel", rev = "8ebfdc1c215cb02a3466bcfc8ae69e9fefa4b7db" }
