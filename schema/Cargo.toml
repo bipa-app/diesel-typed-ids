@@ -1,0 +1,26 @@
+[package]
+name = "typed-schema"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Gives the id columns of `diesel print-schema` the SQL types of `diesel_typed_ids::ids!`"
+repository = "https://github.com/bipa-app/diesel-typed-ids"
+
+[[bin]]
+name = "typed-schema"
+test = false
+
+[dependencies]
+anyhow = "1"
+postgres = { version = "0.19", default-features = false }
+serde = { version = "1", features = ["derive"] }
+toml = { version = "0.9", default-features = false, features = ["parse", "serde", "std"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+missing_errors_doc = "allow"

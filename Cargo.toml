@@ -1,6 +1,6 @@
 [workspace]
-members = ["refused"]
-default-members = ["."]
+members = ["refused", "schema"]
+default-members = [".", "schema"]
 
 [package]
 name = "diesel-typed-ids"
