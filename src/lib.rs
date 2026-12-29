@@ -1,8 +1,11 @@
 //! Row ids that only a Diesel read creates, with a SQL type per table.
 //!
 //! [`Id<R>`](Id) proves that a row was read: its field is private and the crate has no constructor.
-//! [`IdSql<R>`](IdSql) is the type of its key in the database and a type of its own in Rust, so a
-//! column of one table neither reads into another table's id nor compares with it.
+//! [`IdSql<R, C>`](IdSql) is the type of a column that holds one and that is a `C` in the database.
+//! So a column of one table neither reads into another table's id nor compares with it.
+//!
+//! An id holds a [`Key`], an `i32` unless [`ids!`] says otherwise. A column says its own type, and a
+//! domain says with [`ColumnType`] what it is over. If the two don't fit, the schema doesn't compile.
 //!
 //! A key from outside (a request field, a message payload) filters through [`raw`] or
 //! [`EqAnyRaw::eq_any_raw`], which have no way into a `SELECT` list; the query returns the id.

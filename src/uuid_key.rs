@@ -111,6 +111,15 @@ macro_rules! versions {
             }
         }
 
+        /// For a request: the key is then a [`raw`](crate::raw) one.
+        #[cfg(feature = "serde")]
+        impl<'de> serde::Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let uuid = Uuid::deserialize(deserializer)?;
+                uuid.try_into().map_err(serde::de::Error::custom)
+            }
+        }
+
         #[cfg(feature = "serde")]
         impl serde::Serialize for $name {
             fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -121,8 +130,40 @@ macro_rules! versions {
 }
 
 versions! {
-    /// A UUID of version 4, checked when it is read and when it is made.
+    /// A UUID of version 4, checked when it is read and when it is made. Only the version is, as the
+    /// usual domain in Postgres does; the variant is not.
     UuidV4 = 4;
-    /// A UUID of version 7, checked when it is read and when it is made.
+    /// A UUID of version 7, checked when it is read and when it is made. Only the version is, as the
+    /// usual domain in Postgres does; the variant is not.
     UuidV7 = 7;
+}
+
+#[cfg(all(test, feature = "serde"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_reads_only_its_version() {
+        let seven = Uuid::now_v7();
+        let four = Uuid::new_v4();
+        let json = |uuid: Uuid| format!("\"{uuid}\"");
+        let key: UuidV7 = serde_json::from_str(&json(seven)).expect("a version 7");
+        assert_eq!((*key, key.to_string()), (seven, seven.to_string()));
+        assert_eq!(serde_json::to_string(&key).expect("a key"), json(seven));
+        assert_eq!(
+            serde_json::from_str::<UuidV7>(&json(four))
+                .expect_err("a version 4")
+                .to_string(),
+            "a UUID of version 4, and not 7"
+        );
+        assert_eq!(
+            four.to_string().parse::<UuidV7>(),
+            Err(NotAKey::WrongVersion {
+                expected: 7,
+                found: 4
+            })
+        );
+        assert!(matches!("7".parse::<UuidV4>(), Err(NotAKey::NotAUuid(_))));
+        assert!(UuidV4::try_from(four).is_ok());
+    }
 }

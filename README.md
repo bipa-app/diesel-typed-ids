@@ -31,7 +31,7 @@ diesel::table! {
 | `EventId: i64` | `int8` |
 | `SessionId: UuidV7`, `UuidV4` or `uuid::Uuid`, with the feature `uuid` | `uuid` |
 
-A `UuidV7` checks the version when it is made and when it is read. A schema that disagrees with `ids!`, such as `sql::EventId<Int4>`, doesn't compile: *a column of the type `Integer` cannot hold an id of `EventId`*.
+A `UuidV7` checks its version when it is made, read from the database or, with the feature `serde`, read from a request. An id itself never deserializes. A schema that disagrees with `ids!`, such as `sql::EventId<Int4>`, doesn't compile: *a column of the type `Integer` cannot hold an id of `EventId`*.
 
 For a column of a domain, say what the domain is over:
 
@@ -53,7 +53,7 @@ A project can bring a key type of its own by implementing `Key`.
 | `books::id.eq(author)` | the same |
 | `books::id.eq(7)` | a number has to say it is unread: `raw(7)` |
 | `events::id.eq(raw(7_i32))`, `sql::EventId<Int4>` | an `EventId` holds an `i64` |
-| `max(sessions::id)` | Postgres orders UUIDs in `max` only from 18 on |
+| `min` and `max` of `sessions::id` | Postgres has them for UUIDs only from 18 on |
 
 Each row is a case in [`refused/src/bin`](refused/src/bin). CI compiles them and checks that each stops on the error it names, on the lines it marks.
 

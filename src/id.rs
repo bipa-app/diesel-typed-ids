@@ -58,7 +58,8 @@ impl<R: Row, C: Holds<R>> SqlType for IdSql<R, C> {
 
 impl<R: Row, C: Holds<R>> SingleValue for IdSql<R, C> {}
 
-/// Only for a key whose type has an order in Postgres: `max` of a UUID is none before Postgres 18.
+/// For `min` and `max`, and so only for a key whose type has them. Postgres has them for UUIDs from 18
+/// on, and Diesel for none.
 impl<R: Row<Key: Key<Sql: SqlOrd>>, C: Holds<R>> SqlOrd for IdSql<R, C> {}
 
 impl<R: Row, C: Holds<R>> QueryId for IdSql<R, C> {

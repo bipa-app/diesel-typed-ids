@@ -10,7 +10,8 @@ use std::{fmt::Debug, hash::Hash};
 
 /// What an [`Id`](crate::Id) holds: an `i32`, an `i64` or, with the `uuid` feature, a UUID.
 ///
-/// A project may implement it for a type of its own.
+/// A project may implement it for a type of its own. If that has a SQL type of its own too, the SQL
+/// type needs [`ColumnType`], with itself as the base.
 pub trait Key:
     Copy + Ord + Hash + Debug + Send + Sync + 'static + FromSql<Self::Sql, Pg> + ToSql<Self::Sql, Pg>
 {
@@ -26,7 +27,8 @@ impl Key for i64 {
     type Sql = BigInt;
 }
 
-/// A SQL type that Diesel can bind and that is over no other.
+/// A bound only: a SQL type that Diesel can bind and that is over no other. Every [`ColumnType`] that
+/// is its own base has it, and nobody implements it.
 pub trait BaseType:
     SqlType<IsNull = is_nullable::NotNull> + ColumnType<Base = Self> + 'static
 {
@@ -44,9 +46,10 @@ where
     }
 }
 
-/// The SQL type of a column that can hold keys: a base type, or a domain over one.
+/// The SQL type of a column that can hold keys: a base type, whose base is itself, or a domain over
+/// one.
 ///
-/// Implement it for a domain, with the type it is over:
+/// `Integer`, `BigInt` and `Uuid` have it. Implement it for a domain, with the type it is over:
 ///
 /// ```
 /// # use diesel::sql_types::{BigInt, SqlType};

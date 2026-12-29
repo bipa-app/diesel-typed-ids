@@ -11,7 +11,8 @@ description = "Row ids that only a Diesel read creates, with a SQL type per tabl
 repository = "https://github.com/bipa-app/diesel-typed-ids"
 
 [features]
-# `serde::Serialize` for the ids whose row is a `SerializedRow`.
+# `Serialize` for the ids whose row is a `SerializedRow`, and `Deserialize` for the UUID keys. An id
+# never deserializes.
 serde = ["dep:serde", "uuid?/serde"]
 # The keys `Uuid`, `UuidV4` and `UuidV7`.
 uuid = ["dep:uuid", "diesel/uuid"]
