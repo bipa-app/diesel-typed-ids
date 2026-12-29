@@ -126,6 +126,22 @@ async fn raw_numbers_filter_a_column_as_one_array() {
 }
 
 #[tokio::test]
+async fn a_list_filter_is_an_operand_on_either_side() {
+    use diesel::sql_types::Bool;
+
+    let mut world = world().await;
+    let found: Vec<BookId> = books::table
+        .filter(books::id.eq_any_raw(&[7]).eq(false))
+        .filter(false.into_sql::<Bool>().eq(books::id.eq_any_raw(&[7])))
+        .filter(books::sequel_of.eq_any_raw(&[7]).is_not_null())
+        .select(books::id)
+        .load(&mut world.conn)
+        .await
+        .expect("comparisons of comparisons");
+    assert_eq!(found, [world.second]);
+}
+
+#[tokio::test]
 async fn ids_filter_join_order_and_aggregate() {
     let mut world = world().await;
     let joined: Vec<(BookId, AuthorId, Option<BookId>)> = books::table

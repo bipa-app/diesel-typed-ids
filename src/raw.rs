@@ -115,10 +115,12 @@ impl<C: QueryId> QueryId for AnyRaw<'_, C> {
 
 impl<C: QueryFragment<Pg>> QueryFragment<Pg> for AnyRaw<'_, C> {
     fn walk_ast<'b>(&'b self, mut out: AstPass<'_, 'b, Pg>) -> QueryResult<()> {
+        // In parentheses, as Diesel writes a comparison: `x = a = ANY(b)` is a syntax error.
+        out.push_sql("(");
         self.0.walk_ast(out.reborrow())?;
         out.push_sql(" = ANY(");
         out.push_bind_param::<Array<Integer>, &[i32]>(&self.1)?;
-        out.push_sql(")");
+        out.push_sql("))");
         Ok(())
     }
 }
