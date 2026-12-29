@@ -3,7 +3,7 @@
 use refused::BookId;
 
 fn from_wire(raw: i32) -> BookId {
-    diesel_typed_ids::Id(raw, std::marker::PhantomData)
+    diesel_typed_ids::Id(raw, std::marker::PhantomData) // refused
 }
 
 fn main() {}

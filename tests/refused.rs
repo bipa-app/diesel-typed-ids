@@ -1,18 +1,25 @@
-//! What must not compile: each binary of `refused`, and the error its first line names.
+//! What must not compile: each binary of `refused`. Its first line is the error it stops on, and
+//! every error it gives is on a line marked `// refused`, at its end or, where rustfmt moves it, below.
 //! With `integer-columns` on, an `Integer` reads into an id by design.
 #![cfg(not(feature = "integer-columns"))]
 
 use std::{collections::BTreeMap, path::Path, process::Command};
 
-/// The errors `cargo check` gives each binary, as `error[E0116]: message`.
-fn errors() -> BTreeMap<String, Vec<String>> {
+struct Refusal {
+    /// `error[E0116]: message`
+    text: String,
+    lines: Vec<u64>,
+}
+
+/// The errors `cargo check` gives each binary.
+fn refusals() -> BTreeMap<String, Vec<Refusal>> {
     let output = Command::new(env!("CARGO"))
         .args(["check", "--package", "refused", "--bins", "--keep-going"])
         .args(["--locked", "--message-format", "json"])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
         .expect("cargo runs");
-    let mut errors = BTreeMap::<String, Vec<String>>::new();
+    let mut refusals = BTreeMap::<String, Vec<Refusal>>::new();
     for line in String::from_utf8(output.stdout).expect("UTF-8").lines() {
         let entry: serde_json::Value = serde_json::from_str(line).expect("a JSON message");
         let message = &entry["message"];
@@ -22,42 +29,64 @@ fn errors() -> BTreeMap<String, Vec<String>> {
         let target = entry["target"]["name"].as_str().expect("a target");
         let code = message["code"]["code"].as_str().unwrap_or("none");
         let text = message["message"].as_str().expect("a message");
-        errors
+        let spans = message["spans"].as_array().expect("spans");
+        refusals
             .entry(target.to_owned())
             .or_default()
-            .push(format!("error[{code}]: {text}"));
+            .push(Refusal {
+                text: format!("error[{code}]: {text}"),
+                lines: spans
+                    .iter()
+                    .filter(|span| span["is_primary"] == true)
+                    .map(|span| span["line_start"].as_u64().expect("a line"))
+                    .collect(),
+            });
     }
-    errors
+    assert!(
+        !refusals.is_empty(),
+        "cargo refused nothing:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    refusals
 }
 
 #[test]
 fn no_code_makes_or_mistakes_an_id() {
-    let errors = errors();
+    let mut refusals = refusals();
     let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("refused/src/bin");
-    let mut refused = 0;
     for case in std::fs::read_dir(cases).expect("the cases") {
         let path = case.expect("a case").path();
         let name = path.file_stem().expect("a name").to_str().expect("UTF-8");
         let source = std::fs::read_to_string(&path).expect("the source");
-        let first = source.lines().next().expect("a first line");
-        let found = errors.get(name).map_or(&[][..], Vec::as_slice);
+        let found = refusals.remove(name).unwrap_or_default();
+        let texts: Vec<_> = found.iter().map(|refusal| &refusal.text).collect();
         if name == "control" {
-            assert_eq!(found, [""; 0], "the control compiles");
+            assert!(texts.is_empty(), "the control compiles: {texts:#?}");
             continue;
         }
-        let expected = first
-            .strip_prefix("//! ")
-            .filter(|line| line.starts_with("error[E"))
-            .unwrap_or_else(|| panic!("{name}: the first line names its error"));
+        let first = source.lines().next().expect("a first line");
+        let expected = first.strip_prefix("//! ").expect("its error");
         assert!(
-            found.iter().any(|error| error.starts_with(expected)),
-            "{name}: expected {expected}\nfound {found:#?}"
+            texts.iter().any(|text| *text == expected),
+            "{name}: expected {expected}\nfound {texts:#?}"
         );
-        refused += 1;
+        let marked: Vec<_> = (1..)
+            .zip(source.lines())
+            .filter(|(_, line)| line.ends_with("// refused"))
+            .map(|(number, line)| number - u64::from(line.trim() == "// refused"))
+            .collect();
+        for refusal in &found {
+            assert!(
+                refusal.lines.iter().all(|line| marked.contains(line)),
+                "{name}: {} is on {:?}, and {marked:?} are marked",
+                refusal.text,
+                refusal.lines
+            );
+        }
     }
-    assert_eq!(
-        refused,
-        errors.len(),
-        "every case is refused, and only the cases"
+    assert!(
+        refusals.is_empty(),
+        "refused beside the cases: {:?}",
+        refusals.keys()
     );
 }

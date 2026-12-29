@@ -31,7 +31,7 @@ diesel::table! {
 | `books::id.eq(author)` | the same |
 | `books::id.eq(7)` | a number has to say it is unread: `raw(7)` |
 
-Each row is a case in [`refused/src/bin`](refused/src/bin), which CI compiles and checks against the error the case names.
+Each row is a case in [`refused/src/bin`](refused/src/bin). CI compiles them and checks that each stops on the error it names, on the lines it marks.
 
 ## Numbers from outside
 
@@ -58,7 +58,7 @@ books::table.filter(books::id.eq_any_raw(&request.book_ids))
 
 ## Moving a schema over
 
-A table's `id` and the columns that point to it change type together, because Diesel compares and joins only equal types. The `integer-columns` feature lets an id also read and bind plain `Integer` columns, so tables can move one at a time. While it is on, `select(7)` reads into an id again; turn it off when the last column has moved.
+A table's `id` and the columns that point to it change type together, because Diesel compares and joins only equal types. The `integer-columns` feature lets an id also read and bind plain `Integer` columns, so tables can move one at a time. While it is on, `select(7)` reads into an id again; turn it off when the last column has moved. Cargo turns a feature on for the whole build when any crate in it asks, so check with `cargo tree --edges features --invert diesel-typed-ids`.
 
 ## Tests
 
