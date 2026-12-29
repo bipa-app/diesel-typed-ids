@@ -77,7 +77,7 @@ books = "BookId"
 "loans.legacy_book" = "books"
 ```
 
-It refuses what is unclear: a listed table or column the schema doesn't have, a column that isn't an `Int4`, a column that leads to two listed tables, and an `id` that is also another table's id. So is a `table!` it can't read. It reads the keys of the `public` schema and leaves tables of other schemas alone.
+It refuses what is unclear: a listed table or column the schema doesn't have, a column that isn't an `Int4`, a column that leads to two listed tables, and an `id` that is also another table's id. So is a `table!` it can't read, even when no table is listed. It reads the keys of the `public` schema and leaves tables of other schemas alone.
 
 The `integer-columns` feature lets an id also read and bind plain `Integer` columns, for one whose columns can't all move at once. While it is on, `select(7)` reads into an id again. Cargo turns a feature on for the whole build when any crate in it asks, so check with `cargo tree --edges features --invert diesel-typed-ids`.
 

@@ -125,15 +125,17 @@ pub mod audit {
 "#;
     let config = config("[tables]\nbooks = \"BookId\"");
     let typed = typed_columns(&config, &keys()).expect("typed");
-    let out = retype(&config, &format!("{audit}{GENERATED}"), &typed).expect("retyped");
-    assert!(out.starts_with(audit));
-    assert_eq!(changed(&out[audit.len()..]).len(), 3);
-    assert_eq!(
-        retype(&config, audit, &typed)
-            .expect_err("refused")
-            .to_string(),
-        "the schema has no column books.id"
-    );
+    for audit in [audit.to_owned(), audit.replace("audit.books", "books")] {
+        let out = retype(&config, &format!("{audit}{GENERATED}"), &typed).expect("retyped");
+        assert!(out.starts_with(&audit));
+        assert_eq!(changed(&out[audit.len()..]).len(), 3);
+        assert_eq!(
+            retype(&config, &audit, &typed)
+                .expect_err("refused")
+                .to_string(),
+            "the schema has no column books.id"
+        );
+    }
 }
 
 #[test]
@@ -171,6 +173,10 @@ fn a_schema_it_cannot_read_is_refused() {
             ""
         ),
         "the schema has no column books.sequel_of"
+    );
+    assert_eq!(
+        error("        pages -> Int4,", "            pages -> Int4,"),
+        "line 18: no column of books: pages -> Int4,"
     );
     assert_eq!(
         error("book_id -> Int4,", "book_id -> Int8,"),

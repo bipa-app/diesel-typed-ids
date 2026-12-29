@@ -178,9 +178,9 @@ pub fn retype(
             Place::Outside if text.ends_with("table! {") => place = Place::Opened(indent),
             Place::Opened(start) if indent == start + 4 && text.ends_with(") {") => {
                 let name = text.split([' ', '(']).next().unwrap_or(text);
-                // `audit.books` is no table of the namespace whose keys were read.
-                let table =
-                    (!name.contains('.')).then(|| renamed.unwrap_or_else(|| name.to_owned()));
+                // Diesel writes another namespace's tables as `audit.books`, in a `pub mod audit`.
+                let table = (*start == 0 && !name.contains('.'))
+                    .then(|| renamed.unwrap_or_else(|| name.to_owned()));
                 tables.extend(table.clone());
                 place = Place::Columns(*start, table);
             }
@@ -207,6 +207,9 @@ pub fn retype(
                     seen.insert(column);
                     continue;
                 }
+            }
+            Place::Columns(_, Some(table)) if !text.is_empty() && trimmed != "    }" => {
+                bail!("line {}: no column of {table}: {text}", number + 1);
             }
             _ => {}
         }
