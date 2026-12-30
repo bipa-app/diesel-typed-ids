@@ -19,9 +19,10 @@ diesel::table! {
         sequel_of -> Nullable<sql::BookId<Int4>>,
     }
 }
+sql::columns! { books { id, author_id, sequel_of } }
 ```
 
-`BookId` is the id, and `sql::BookId<Int4>` the type of an `int4` column that holds one. The database keeps its types: no migration.
+`BookId` is the id, and `sql::BookId<Int4>` the type of an `int4` column that holds one. The database keeps its types: no migration. `sql::columns!` lets the columns compare with plain keys. [`typed-schema`](#moving-a-schema-over) writes both.
 
 ## What an id can hold
 
@@ -50,9 +51,10 @@ A project can bring a key type of its own by implementing `Key`.
 | `impl BookId { fn from_wire(…) }`, `impl From<i32> for BookId`, `Id(7, …)` | the type and its private field are in this crate |
 | `diesel::select(7.into_sql::<Integer>())` read as a `BookId` | an `Integer` is no `sql::BookId<Int4>` |
 | `books::author_id` read as a `BookId`, or joined with `books::id` | the columns have different types |
-| `books::id.eq(author)` | the same |
-| `books::id.eq(7)` | a number has to say it is unread: `raw(7)` |
-| `events::id.eq(raw(7_i32))`, `sql::EventId<Int4>` | an `EventId` holds an `i64` |
+| `books::id.eq(author)`, `books::table.find(author)` | the same |
+| `diesel::select(7.into_sql::<sql::BookId<Int4>>())` | a key filters, and nothing selects it |
+| `books::author_id.eq(7)` in `set` or `values` | a key filters, and writes nothing |
+| `events::id.eq(7_i32)`, `sql::EventId<Int4>` | an `EventId` holds an `i64` |
 | `min` and `max` of `sessions::id` | Postgres has them for UUIDs only from 18 on |
 
 Each row is a case in [`refused/src/bin`](refused/src/bin). CI compiles them and checks that each stops on the error it names, on the lines it marks.
@@ -62,22 +64,22 @@ Each row is a case in [`refused/src/bin`](refused/src/bin). CI compiles them and
 A request field or a message payload is a plain `i32`, `i64` or `UuidV7` until a query returns the id:
 
 ```rust
-use diesel_typed_ids::{EqAnyRaw as _, raw};
-
 let id: Option<BookId> = books::table
-    .filter(books::id.eq(raw(request.book_id)))
+    .filter(books::id.eq(request.book_id))
     .select(books::id)
     .first(conn).await.optional()?;
 
-books::table.filter(books::id.eq_any_raw(&request.book_ids))
+books::table.filter(books::id.eq_any(&request.book_ids))
 ```
 
-`raw` can filter, but nothing selects it.
+A column of `sql::columns!` compares with a key in `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `eq_any` and `ne_all`, and its table's `find` takes one. The comparison is a filter and nothing else: a query can't select it, and `set` and `values` refuse it, because the row of another table is one to read first. Only a new row's own UUID can go in `values`.
+
+A nullable column takes a key as well, and no `Option` of one: `= NULL` matches no row. With an id or an expression, these methods return exactly what Diesel's do. Anything but a column that `sql::columns!` lists keeps Diesel's comparisons, which refuse a plain key: `books::id.nullable()`, a field of an alias, and a query in a function with `#[auto_type]`.
 
 ## What it does not stop
 
 - Hand-written SQL: `sql::<sql::BookId<Int4>>("7")` and `sql_query` with `QueryableByName` say what type they return, and Diesel believes them.
-- `raw` as the value of an insert or an update. The foreign key checks the row there. A new UUID id is inserted this way.
+- An id that becomes a number again. `books::id.eq(*author)` compares a book with an author's `i32`, and compiles as any other number does. The query then finds another book or none, and returns an id of that. Pass the id on, not its number.
 - Bytes written by hand: `BookId::from_sql(PgValue::new(…))`. Diesel keeps `PgValue::new` behind a feature, and `diesel-async` turns that feature on. No types can close this, because decoding is how an id is read; refuse `PgValue::new` in review or with a lint.
 
 ## Moving a schema over
@@ -102,7 +104,7 @@ books = "BookId"
 "loans.legacy_book" = "books"
 ```
 
-It puts the id around the type Diesel wrote, `Int8` to `sql::EventId<Int8>`, and changes nothing else. Whether that type can hold the id is for the compiler to say. Diesel's own parser of `table!` and `view!` reads the file, so any layout will do, a hand-written one too.
+It puts the id around the type Diesel wrote, `Int8` to `sql::EventId<Int8>`, writes the table's `sql::columns!` after it, and changes nothing else. Whether that type can hold the id is for the compiler to say. Diesel's own parser of `table!` and `view!` reads the file, so any layout will do, a hand-written one too.
 
 It refuses what is unclear, and lists every refusal at once:
 

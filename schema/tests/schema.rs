@@ -58,14 +58,19 @@ fn typed(tables: &str, more_keys: &[(&str, &str)]) -> anyhow::Result<String> {
     typed_schema(&config(tables), keys, SCHEMA)
 }
 
-/// The lines that changed, as `old => new`.
+/// The lines that changed, as `old => new`, and then the ones that are new.
 fn changed(out: &str) -> Vec<String> {
-    assert_eq!(SCHEMA.lines().count(), out.lines().count());
+    let (columns, rest): (Vec<_>, Vec<_>) = out
+        .split("\n\n")
+        .partition(|item| item.starts_with("crate::ids::sql::columns! {"));
+    let rest = rest.join("\n\n");
+    assert_eq!(SCHEMA.lines().count(), rest.lines().count());
     SCHEMA
         .lines()
-        .zip(out.lines())
+        .zip(rest.lines())
         .filter(|(old, new)| old != new)
         .map(|(old, new)| format!("{} => {}", old.trim(), new.trim()))
+        .chain(columns.into_iter().map(str::to_owned))
         .collect()
 }
 
@@ -83,6 +88,8 @@ fn a_listed_table_moves_with_every_column_that_leads_to_it() {
             "id -> Int4, => id -> crate::ids::sql::BookId<Int4>,",
             "sequel_of -> Nullable<Int4>, => sequel_of -> Nullable<crate::ids::sql::BookId<Int4>>,",
             "book_id -> Int4, => book_id -> crate::ids::sql::BookId<Int4>,",
+            "crate::ids::sql::columns! {\n    books { id, sequel_of }\n}",
+            "crate::ids::sql::columns! {\n    book_loans { book_id }\n}",
         ]
     );
     assert_eq!(typed("", &[]).expect("typed"), SCHEMA);

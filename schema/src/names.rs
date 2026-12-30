@@ -88,6 +88,13 @@ impl SqlModule {
     pub(crate) fn sql_type(&self, id: &IdName, plain: &str) -> String {
         format!("{self}::{id}<{plain}>")
     }
+
+    /// The `columns!` of a table, for after it.
+    pub(crate) fn columns(&self, table: &str, columns: &[&str], indent: usize) -> String {
+        let columns = columns.join(", ");
+        let at = " ".repeat(indent);
+        format!("\n\n{at}{self}::columns! {{\n{at}    {table} {{ {columns} }}\n{at}}}")
+    }
 }
 
 /// A column by its names in the database.

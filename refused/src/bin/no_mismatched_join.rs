@@ -1,4 +1,4 @@
-//! error[E0277]: the trait bound `refused::books::id: AsExpression<diesel_typed_ids::id::IdSql<AuthorId, Integer>>` is not satisfied
+//! error[E0277]: `refused::books::id` is neither an id nor a key of the column `refused::authors::id`
 
 use diesel::{connection::LoadConnection, pg::Pg, prelude::*};
 use refused::{BookId, authors, books};

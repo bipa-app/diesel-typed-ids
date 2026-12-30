@@ -7,8 +7,8 @@
 //! An id holds a [`Key`], an `i32` unless [`ids!`] says otherwise. A column says its own type, and a
 //! domain says with [`ColumnType`] what it is over. If the two don't fit, the schema doesn't compile.
 //!
-//! A key from outside (a request field, a message payload) filters through [`raw`] or
-//! [`EqAnyRaw::eq_any_raw`], which have no way into a `SELECT` list; the query returns the id.
+//! A key from outside (a request field, a message payload) filters the columns of [`id_columns!`], and
+//! has no way into a `SELECT` list; the query returns the id.
 //!
 //! ```
 //! diesel_typed_ids::ids! { AuthorId, BookId }
@@ -21,22 +21,24 @@
 //! # fn main() {}
 //! ```
 
+mod compare;
 mod id;
 mod key;
-mod raw;
 #[cfg(feature = "uuid")]
 mod uuid_key;
 
+pub use compare::{Compare, CompareAny, Filter, Find, IdColumnSql, One, Outside, Typed, Unread};
+#[doc(hidden)]
+pub use diesel;
 #[cfg(feature = "serde")]
 pub use id::SerializedRow;
 pub use id::{Holds, Id, IdSql, KeySql, Row};
-pub use key::{BaseType, ColumnType, Key};
-pub use raw::{AnyRaw, EqAnyRaw, IdColumn, Raw, RawBind, raw};
+pub use key::{BaseType, ChosenKey, ColumnType, Key};
 #[cfg(feature = "uuid")]
 pub use uuid_key::{NotAKey, UuidV4, UuidV7};
 
 /// Declares ids: for each name, the alias `Name` of its [`Id`], the row `row::Name` and the column
-/// type `sql::Name`.
+/// type `sql::Name`. [`id_columns!`] is there too, as `sql::columns!`.
 ///
 /// An id holds an `i32`, or the [`Key`] after its name:
 ///
@@ -60,6 +62,7 @@ macro_rules! ids {
 
         /// The SQL type of each id's columns.
         pub mod sql {
+            pub use $crate::id_columns as columns;
             $(
                 #[allow(missing_docs)]
                 pub type $id<Column> = $crate::IdSql<super::row::$id, Column>;

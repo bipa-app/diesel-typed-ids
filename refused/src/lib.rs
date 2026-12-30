@@ -57,6 +57,11 @@ diesel::table! {
     }
 }
 
+sql::columns! { authors { id } }
+sql::columns! { books { id, author_id, sequel_of } }
+sql::columns! { events { id, caused_by, book_id } }
+sql::columns! { sessions { id, parent } }
+
 diesel::joinable!(books -> authors (author_id));
 diesel::joinable!(events -> books (book_id));
 diesel::allow_tables_to_appear_in_same_query!(authors, books, events, sessions);

@@ -1,8 +1,13 @@
 //! The queries an id takes part in, against Postgres: `TEST_DATABASE_URL`, temporary tables only.
 
-use diesel::{dsl::max, prelude::*, result::QueryResult};
+use diesel::{
+    dsl::{self, max},
+    pg::Pg,
+    prelude::*,
+    result::QueryResult,
+};
 use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl, SimpleAsyncConnection as _};
-use diesel_typed_ids::{EqAnyRaw as _, UuidV7, raw};
+use diesel_typed_ids::UuidV7;
 use refused::{AuthorId, BookId, EventId, SessionId, authors, books, events, sessions};
 use uuid::Uuid;
 
@@ -72,9 +77,9 @@ async fn a_read_returns_ids_that_print_their_name() {
 }
 
 #[tokio::test]
-async fn a_raw_number_filters_and_returns_the_id() {
+async fn a_number_filters_and_returns_the_id() {
     let mut world = world().await;
-    let find = |id| books::table.filter(books::id.eq(raw(id))).select(books::id);
+    let find = |id| books::table.filter(books::id.eq(id)).select(books::id);
     let found: Option<BookId> = find(7)
         .first(&mut world.conn)
         .await
@@ -90,14 +95,14 @@ async fn a_raw_number_filters_and_returns_the_id() {
         assert_eq!(found, None);
     }
     let by_key: BookId = books::table
-        .find(raw(8))
+        .find(8)
         .select(books::id)
         .first(&mut world.conn)
         .await
         .expect("find by key");
     assert_eq!(by_key, world.second);
     let sequel: BookId = books::table
-        .filter(books::sequel_of.eq(raw(7)))
+        .filter(books::sequel_of.eq(7))
         .select(books::id)
         .first(&mut world.conn)
         .await
@@ -106,7 +111,7 @@ async fn a_raw_number_filters_and_returns_the_id() {
 }
 
 #[tokio::test]
-async fn raw_numbers_filter_a_column_as_one_array() {
+async fn numbers_filter_a_column_as_one_array() {
     let mut world = world().await;
     for (numbers, expected) in [
         (&[7, 8, 9][..], vec![world.first, world.second]),
@@ -114,7 +119,7 @@ async fn raw_numbers_filter_a_column_as_one_array() {
         (&[], vec![]),
     ] {
         let found: Vec<BookId> = books::table
-            .filter(books::id.eq_any_raw(numbers))
+            .filter(books::id.eq_any(numbers))
             .order(books::id)
             .select(books::id)
             .load(&mut world.conn)
@@ -123,7 +128,7 @@ async fn raw_numbers_filter_a_column_as_one_array() {
         assert_eq!(found, expected);
     }
     let sequels: Vec<BookId> = books::table
-        .filter(books::sequel_of.eq_any_raw(&[7, 8]))
+        .filter(books::sequel_of.eq_any(&[7, 8]))
         .select(books::id)
         .load(&mut world.conn)
         .await
@@ -137,9 +142,9 @@ async fn a_list_filter_is_an_operand_on_either_side() {
 
     let mut world = world().await;
     let found: Vec<BookId> = books::table
-        .filter(books::id.eq_any_raw(&[7]).eq(false))
-        .filter(false.into_sql::<Bool>().eq(books::id.eq_any_raw(&[7])))
-        .filter(books::sequel_of.eq_any_raw(&[7]).is_not_null())
+        .filter(books::id.eq_any(&[7]).eq(false))
+        .filter(false.into_sql::<Bool>().eq(books::id.eq_any(&[7])))
+        .filter(books::sequel_of.eq_any(&[7]).is_not_null())
         .select(books::id)
         .load(&mut world.conn)
         .await
@@ -194,15 +199,88 @@ async fn ids_filter_join_order_and_aggregate() {
 }
 
 #[tokio::test]
-async fn an_update_by_raw_number_returns_the_id() {
+async fn an_update_by_number_returns_the_id() {
     let mut world = world().await;
-    let updated: BookId = diesel::update(books::table.find(raw(7)))
+    let updated: BookId = diesel::update(books::table.find(7))
         .set(books::pages.eq(301))
         .returning(books::id)
         .get_result(&mut world.conn)
         .await
         .expect("update");
     assert_eq!(updated, world.first);
+}
+
+#[tokio::test]
+async fn every_comparison_takes_a_number() {
+    let mut world = world().await;
+    let (first, second) = (world.first, world.second);
+    let mut found = async |only: books::BoxedQuery<'static, Pg>| {
+        only.order(books::id)
+            .select(books::id)
+            .load::<BookId>(&mut world.conn)
+            .await
+            .expect("books")
+    };
+    let all = || books::table.into_boxed();
+    assert_eq!(found(all().filter(books::id.gt(7))).await, [second]);
+    assert_eq!(found(all().filter(books::id.ge(7))).await, [first, second]);
+    assert_eq!(found(all().filter(books::id.lt(8))).await, [first]);
+    assert_eq!(found(all().filter(books::id.le(8))).await, [first, second]);
+    assert_eq!(found(all().filter(books::id.ne(7))).await, [second]);
+    assert_eq!(found(all().filter(books::id.ne_all([7]))).await, [second]);
+    assert_eq!(
+        found(all().filter(books::id.ne_all::<[i32; 0], _>([]))).await,
+        [first, second]
+    );
+    let borrowed = &7;
+    assert_eq!(found(all().filter(books::id.eq(borrowed))).await, [first]);
+    assert_eq!(
+        found(books::table.find(borrowed).into_boxed()).await,
+        [first]
+    );
+    let sum = [3, 4].into_iter().sum::<i32>();
+    assert_eq!(
+        found(all().filter(books::id.eq_any(7..=sum))).await,
+        [first]
+    );
+}
+
+/// Diesel's own types, so that `#[auto_type]` and every signature that names a query still fit.
+#[tokio::test]
+async fn a_comparison_with_an_id_is_diesels() {
+    #[diesel::dsl::auto_type]
+    fn by(author: AuthorId, book: BookId) -> _ {
+        books::table
+            .find(book)
+            .filter(books::author_id.eq(author))
+            .filter(books::id.eq_any(books::table.select(books::id)))
+            .select(books::id)
+    }
+    fn named(book: BookId) -> dsl::Find<books::table, BookId> {
+        books::table.find(book)
+    }
+    let mut world = world().await;
+    let found: BookId = by(world.author, world.first)
+        .first(&mut world.conn)
+        .await
+        .expect("the book");
+    assert_eq!(found, world.first);
+    let found: BookId = named(world.second)
+        .select(books::id)
+        .first(&mut world.conn)
+        .await
+        .expect("the book");
+    assert_eq!(found, world.second);
+}
+
+#[tokio::test]
+async fn a_comparison_is_a_plain_value_as_diesels_is() {
+    fn plain(_: impl Copy + std::fmt::Debug + Send + Sync + 'static) {}
+    plain(books::pages.eq(7));
+    plain(books::id.eq(world().await.first));
+    plain(books::id.eq(7));
+    let list = books::id.eq_any([7]);
+    assert_eq!(format!("{:?}", list.clone()), format!("{list:?}"));
 }
 
 /// A schema on its way: the tables of the ids are typed, and this one's columns are not yet.
@@ -221,7 +299,7 @@ async fn an_id_still_reads_and_binds_a_plain_column() {
     let mut world = world().await;
     let key = UuidV7::try_from(Uuid::now_v7()).expect("a version 7");
     let session: SessionId = diesel::insert_into(sessions::table)
-        .values(sessions::id.eq(raw(key)))
+        .values(sessions::id.eq(key))
         .returning(sessions::id)
         .get_result(&mut world.conn)
         .await
@@ -269,14 +347,14 @@ async fn a_bigint_id_reads_filters_joins_and_aggregates() {
 
     let caused: Vec<(EventId, BookId)> = events::table
         .inner_join(books::table)
-        .filter(events::caused_by.eq(raw(5_000_000_000)))
+        .filter(events::caused_by.eq(5_000_000_000))
         .select((events::id, books::id))
         .load(&mut world.conn)
         .await
-        .expect("a join by a raw number");
+        .expect("a join by a number");
     assert_eq!(caused, [(second, world.first)]);
     let listed: Vec<EventId> = events::table
-        .filter(events::id.eq_any_raw(&[1, *second]))
+        .filter(events::id.eq_any(&[1, *second]))
         .select(events::id)
         .load(&mut world.conn)
         .await
@@ -296,7 +374,7 @@ async fn a_uuid_id_reads_and_filters_a_domain_column() {
     let key = || UuidV7::try_from(Uuid::now_v7()).expect("a version 7");
     let session = async |conn: &mut AsyncPgConnection, key: UuidV7, parent: Option<SessionId>| {
         diesel::insert_into(sessions::table)
-            .values((sessions::id.eq(raw(key)), sessions::parent.eq(parent)))
+            .values((sessions::id.eq(key), sessions::parent.eq(parent)))
             .returning(sessions::id)
             .get_result::<SessionId>(conn)
             .await
@@ -309,14 +387,14 @@ async fn a_uuid_id_reads_and_filters_a_domain_column() {
     assert_eq!(format!("{first:?}"), format!("SessionId({one})"));
 
     let child: SessionId = sessions::table
-        .filter(sessions::parent.eq(raw(one)))
+        .filter(sessions::parent.eq(one))
         .select(sessions::id)
         .first(&mut world.conn)
         .await
-        .expect("by a raw key");
+        .expect("by a key");
     assert_eq!(child, second);
     let found: Vec<SessionId> = sessions::table
-        .filter(sessions::id.eq_any_raw(&[two, key()]))
+        .filter(sessions::id.eq_any(&[two, key()]))
         .select(sessions::id)
         .load(&mut world.conn)
         .await
