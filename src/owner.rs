@@ -6,7 +6,7 @@ use diesel::{
     associations::HasTable,
     backend::Backend,
     dsl,
-    expression::{AppearsOnTable, Expression, ValidGrouping},
+    expression::{AppearsOnTable, Expression, ValidGrouping, is_aggregate},
     query_builder::{AstPass, QueryFragment, QueryId},
     query_dsl::methods::FilterDsl,
     result::QueryResult,
@@ -115,8 +115,27 @@ impl<C: IdColumn, F> OwnerNeeded<C, F> {
 )]
 pub trait SaysWhose<Next = ()> {}
 
+// All that a query asks of a filter waits for `SaysWhose`, so that each step stops on its error.
 impl<C: SaysWhose, F> Expression for OwnerNeeded<C, F> {
     type SqlType = Bool;
+}
+
+impl<C: SaysWhose, F, QS: ?Sized> AppearsOnTable<QS> for OwnerNeeded<C, F> {}
+
+impl<C: SaysWhose, F, G> ValidGrouping<G> for OwnerNeeded<C, F> {
+    type IsAggregate = is_aggregate::Never;
+}
+
+impl<C: SaysWhose, F> QueryId for OwnerNeeded<C, F> {
+    type QueryId = ();
+
+    const HAS_STATIC_QUERY_ID: bool = false;
+}
+
+impl<C: SaysWhose, F: QueryFragment<DB>, DB: Backend> QueryFragment<DB> for OwnerNeeded<C, F> {
+    fn walk_ast<'b>(&'b self, out: AstPass<'_, 'b, DB>) -> QueryResult<()> {
+        self.0.walk_ast(out)
+    }
 }
 
 /// The key of a new row, which has its owner beside it.
