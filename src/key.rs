@@ -27,6 +27,12 @@ impl Key for i64 {
     type Sql = BigInt;
 }
 
+/// A key that whoever inserts the row chooses, as a UUID is.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is no key to insert: the database gives it, or another row's id has it"
+)]
+pub trait ChosenKey: Key {}
+
 /// A bound only: a SQL type that Diesel can bind and that is over no other. Every [`ColumnType`] that
 /// is its own base has it, and nobody implements it.
 pub trait BaseType:

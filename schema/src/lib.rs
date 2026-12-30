@@ -1,4 +1,5 @@
-//! Gives the id columns of `diesel print-schema` the SQL types of `diesel_typed_ids::ids!`.
+//! Gives the id columns of `diesel print-schema` the SQL types of `diesel_typed_ids::ids!`, and writes
+//! the `columns!` that lets them compare with keys from outside.
 //!
 //! A foreign key says that two columns hold the same value. So a table's `id` and every column
 //! linked to it hold the same id, and they change type together: Diesel compares and joins only

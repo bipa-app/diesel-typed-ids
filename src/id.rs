@@ -50,6 +50,22 @@ impl<R: Row, C: ColumnType<Base = KeySql<R>> + 'static> Holds<R> for C {}
 /// don't compile.
 pub struct IdSql<R: Row, C = KeySql<R>>(PhantomData<fn() -> (R, C)>);
 
+/// As Diesel's SQL types are, so that a query with an id in it is `Copy` and prints where one with a
+/// number is. No value of it exists.
+impl<R: Row, C> Clone for IdSql<R, C> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<R: Row, C> Copy for IdSql<R, C> {}
+
+impl<R: Row, C> fmt::Debug for IdSql<R, C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(R::ID)
+    }
+}
+
 impl<R: Row, C: Holds<R>> SqlType for IdSql<R, C> {
     type IsNull = is_nullable::NotNull;
 

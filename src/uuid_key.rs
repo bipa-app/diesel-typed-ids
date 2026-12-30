@@ -1,6 +1,6 @@
 //! Keys that are UUIDs.
 
-use crate::key::{ColumnType, Key};
+use crate::key::{ChosenKey, ColumnType, Key};
 use diesel::{
     backend::Backend,
     deserialize::{self, FromSql},
@@ -18,6 +18,8 @@ impl ColumnType for sql_types::Uuid {
 impl Key for Uuid {
     type Sql = sql_types::Uuid;
 }
+
+impl ChosenKey for Uuid {}
 
 /// Why a text or a UUID is no key.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,6 +57,8 @@ macro_rules! versions {
         impl Key for $name {
             type Sql = sql_types::Uuid;
         }
+
+        impl ChosenKey for $name {}
 
         impl TryFrom<Uuid> for $name {
             type Error = NotAKey;
@@ -111,7 +115,7 @@ macro_rules! versions {
             }
         }
 
-        /// For a request: the key is then a [`raw`](crate::raw) one.
+        /// For a request: the key is from outside until a query returns the id.
         #[cfg(feature = "serde")]
         impl<'de> serde::Deserialize<'de> for $name {
             fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
