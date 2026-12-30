@@ -1,6 +1,6 @@
 //! What the comparisons of an id column take: Diesel's, and keys from outside.
 
-use crate::{ChosenKey, Holds, IdSql, Key, KeySql, Row};
+use crate::{ChosenKey, Holds, IdSql, KeySql, Row};
 use diesel::{
     Column, ExpressionMethods, Insertable, Table,
     backend::Backend,
@@ -102,7 +102,7 @@ comparisons! {
         note = "another table's id finds the wrong row, and so does its number: read this one's id"
     )]
     Compare: AsExpression [eq Eq, ne NotEq, gt Gt, ge GtEq, lt Lt, le LtEq]
-    Outside where [ST: IdColumnSql<Row: Row<Key = T>>, T: Key] => KeyOfColumn<ST>, One
+    Outside where [ST: IdColumnSql, T: Borrow<KeyOf<ST>>] => KeyOfColumn<ST>, one
 }
 
 comparisons! {
@@ -117,8 +117,12 @@ comparisons! {
         => Unread<Vec<One<RowOf<ST>>>, ST>, each
 }
 
+fn one<R: Row>(key: impl Borrow<R::Key>) -> One<R> {
+    One(*key.borrow())
+}
+
 fn each<R: Row>(keys: impl IntoIterator<Item: Borrow<R::Key>>) -> Vec<One<R>> {
-    keys.into_iter().map(|key| One(*key.borrow())).collect()
+    keys.into_iter().map(one).collect()
 }
 
 /// One key, bound as an id of `R`.
@@ -224,8 +228,8 @@ impl<Tab, C, ST, T> Find<T, Outside> for Tab
 where
     Tab: Table<PrimaryKey = C> + FilterDsl<Filter<dsl::Eq<C, KeyOfColumn<ST>>>>,
     C: ExpressionMethods<SqlType = ST>,
-    ST: IdColumnSql<Row: Row<Key = T>>,
-    T: Key,
+    ST: IdColumnSql,
+    T: Borrow<KeyOf<ST>>,
 {
     type Found = dsl::Filter<Tab, Filter<dsl::Eq<C, KeyOfColumn<ST>>>>;
 

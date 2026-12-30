@@ -232,6 +232,12 @@ async fn every_comparison_takes_a_number() {
         found(all().filter(books::id.ne_all::<[i32; 0], _>([]))).await,
         [first, second]
     );
+    let borrowed = &7;
+    assert_eq!(found(all().filter(books::id.eq(borrowed))).await, [first]);
+    assert_eq!(
+        found(books::table.find(borrowed).into_boxed()).await,
+        [first]
+    );
     let sum = [3, 4].into_iter().sum::<i32>();
     assert_eq!(
         found(all().filter(books::id.eq_any(7..=sum))).await,
