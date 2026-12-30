@@ -102,6 +102,7 @@ notes::table.filter(notes::id.eq(note))              // an id: a query returned 
 
 - Hand-written SQL: `sql::<sql::BookId<Int4>>("7")` and `sql_query` with `QueryableByName` say what type they return, and Diesel believes them.
 - `any_owner()` where the row is someone's. It is there to be searched for and read in review.
+- A UUID in `values` for a primary key that is also a foreign key. It passes for the new row's own key, and it is another row's.
 - An id that becomes a number again. `books::id.eq(*author)` compares a book with an author's `i32`, and compiles as any other number does. The query then finds another book or none, and returns an id of that. Pass the id on, not its number.
 - Bytes written by hand: `BookId::from_sql(PgValue::new(…))`. Diesel keeps `PgValue::new` behind a feature, and `diesel-async` turns that feature on. No types can close this, because decoding is how an id is read; refuse `PgValue::new` in review or with a lint.
 

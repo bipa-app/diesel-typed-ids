@@ -418,6 +418,12 @@ async fn a_number_finds_anyones_row_if_the_query_says_so() {
         .execute(&mut world.conn)
         .await;
     assert_eq!(not_mine, Ok(0));
+    let deleted: NoteId = diesel::delete(notes::table.find(91).of(world.author))
+        .returning(notes::id)
+        .get_result(&mut world.conn)
+        .await
+        .expect("the reply, which moved");
+    assert_eq!(deleted, world.reply);
 }
 
 /// As Diesel has it: nobody asks whose row an id is, because a query returned it.
