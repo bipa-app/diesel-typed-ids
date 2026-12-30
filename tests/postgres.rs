@@ -418,6 +418,10 @@ async fn a_number_finds_anyones_row_if_the_query_says_so() {
         .execute(&mut world.conn)
         .await;
     assert_eq!(not_mine, Ok(0));
+    let not_theirs = diesel::delete(notes::table.find(91).of(world.other))
+        .execute(&mut world.conn)
+        .await;
+    assert_eq!(not_theirs, Ok(0));
     let deleted: NoteId = diesel::delete(notes::table.find(91).of(world.author))
         .returning(notes::id)
         .get_result(&mut world.conn)

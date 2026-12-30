@@ -107,13 +107,18 @@ impl<C: IdColumn, F> OwnerNeeded<C, F> {
     }
 }
 
-/// Why an [`OwnerNeeded`] is no filter, and a [`FindOwned`] no query. No column implements it.
+/// Why an [`OwnerNeeded`] is no filter, and a [`FindOwned`] no query. No column implements it, and none
+/// can: it would no longer ask for the owner.
 #[diagnostic::on_unimplemented(
     message = "a key of `{Self}` does not say whose row it is",
     label = "needs `.of(owner)` or `.any_owner()`",
     note = "add `.of(owner)` after the key, or `.any_owner()` where the row may be anyone's"
 )]
-pub trait SaysWhose<Next = ()> {}
+pub trait SaysWhose<Next = ()>: sealed::Nobody {}
+
+mod sealed {
+    pub trait Nobody {}
+}
 
 // All that a query asks of a filter waits for `SaysWhose`, so that each step stops on its error.
 impl<C: SaysWhose, F> Expression for OwnerNeeded<C, F> {
