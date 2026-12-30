@@ -2,7 +2,7 @@
 //! outside only filter, and those of a view do too.
 
 use diesel::{connection::LoadConnection, pg::Pg, prelude::*};
-use refused::{AuthorId, BookId, books};
+use refused::{AuthorId, BookId, NoteId, books, notes};
 
 diesel::view! {
     use diesel::sql_types::*;
@@ -13,6 +13,17 @@ diesel::view! {
     }
 }
 refused::sql::columns! { latest_books { id } }
+
+diesel::view! {
+    use diesel::sql_types::*;
+    use refused::sql;
+
+    latest_notes {
+        id -> sql::NoteId<Int4>,
+        author_id -> sql::AuthorId<Int4>,
+    }
+}
+refused::sql::columns! { latest_notes of author_id { id: owned, author_id } }
 
 fn by_id(
     conn: &mut impl LoadConnection<Backend = Pg>,
@@ -38,6 +49,21 @@ fn in_a_view(conn: &mut impl LoadConnection<Backend = Pg>, key: i32) -> QueryRes
         .filter(latest_books::id.eq(key))
         .select(latest_books::id)
         .first(conn)
+}
+
+fn of_its_owner(
+    conn: &mut impl LoadConnection<Backend = Pg>,
+    (note, author): (i32, AuthorId),
+) -> QueryResult<(NoteId, NoteId)> {
+    let id: NoteId = latest_notes::table
+        .filter(latest_notes::id.eq(note).of(author))
+        .select(latest_notes::id)
+        .first(conn)?;
+    let reply = notes::table
+        .filter(notes::reply_to.eq(id))
+        .select(notes::id)
+        .first(conn)?;
+    Ok((id, reply))
 }
 
 fn main() {}

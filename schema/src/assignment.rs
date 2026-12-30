@@ -3,15 +3,19 @@
 use crate::{
     config::Config,
     links::Links,
-    names::{Column, IdName},
+    names::{Column, IdName, Table},
     refusal::{Refusal, Refusals},
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The id that each column holds, for the tables the config lists.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Assignment {
     ids: BTreeMap<Column, IdName>,
+    /// The columns whose ids are of a table with an owner.
+    owned: BTreeSet<Column>,
+    /// For each table with an owner, the column that says who it is.
+    owners: BTreeMap<Table, Column>,
     /// The columns that the config names, which the schema has to have.
     required: Vec<Column>,
 }
@@ -21,6 +25,7 @@ impl Assignment {
     /// them only if the config says so.
     pub fn new(config: &Config, links: &Links) -> Result<Self, Refusals> {
         let mut ids = BTreeMap::new();
+        let mut owned = BTreeSet::new();
         let mut refusals = Vec::new();
         for (table, id) in config.tables() {
             for column in links.group(table.id()) {
@@ -31,18 +36,45 @@ impl Assignment {
                         of: table.clone(),
                     });
                 } else {
+                    if config.is_owned(table) {
+                        owned.insert(column.clone());
+                    }
                     ids.insert(column, id.clone());
                 }
             }
         }
-        let required = config.named_columns().collect();
-        Refusals::unless_any(refusals, Self { ids, required })
+        let owners: BTreeMap<_, _> = config
+            .owners()
+            .map(|owner| (owner.table.clone(), owner))
+            .collect();
+        let asking: BTreeSet<_> = owned.iter().map(|column| &column.table).collect();
+        let idle = owners.keys().filter(|table| !asking.contains(table));
+        refusals.extend(idle.cloned().map(Refusal::NothingOwned));
+        let assignment = Self {
+            ids,
+            owned,
+            owners,
+            required: config.named_columns().collect(),
+        };
+        Refusals::unless_any(refusals, assignment)
     }
 
     /// The id the column holds, if it is typed.
     #[must_use]
     pub fn get(&self, column: &Column) -> Option<&IdName> {
         self.ids.get(column)
+    }
+
+    /// Whether the column holds ids of a table with an owner.
+    #[must_use]
+    pub fn is_owned(&self, column: &Column) -> bool {
+        self.owned.contains(column)
+    }
+
+    /// The column that says whose a row of the table is, if they belong to someone.
+    #[must_use]
+    pub fn owner(&self, table: &Table) -> Option<&Column> {
+        self.owners.get(table)
     }
 
     /// The columns that hold a typed id.

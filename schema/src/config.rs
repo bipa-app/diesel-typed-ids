@@ -22,6 +22,9 @@ struct File {
     /// says so, or the column is an `id` itself.
     #[serde(default)]
     columns: BTreeMap<Column, Table>,
+    /// For each table whose rows belong to someone, its column that says to whom.
+    #[serde(default)]
+    owners: BTreeMap<Table, String>,
 }
 
 impl TryFrom<File> for Config {
@@ -39,6 +42,9 @@ impl TryFrom<File> for Config {
                     "[columns] {column} is the id of a table that [tables] lists"
                 ));
             }
+        }
+        if let Some(owned) = file.owners.iter().find(|(_, column)| *column == Table::ID) {
+            return Err(format!("[owners] {} names the row's own id", owned.0));
         }
         Ok(Self(file))
     }
@@ -75,6 +81,19 @@ impl Config {
         self.0.columns.get(column) == Some(table)
     }
 
+    /// The column that says whose a row of the table is, for each table that `[owners]` lists.
+    pub fn owners(&self) -> impl Iterator<Item = Column> {
+        self.0.owners.iter().map(|(table, name)| Column {
+            table: table.clone(),
+            name: name.clone(),
+        })
+    }
+
+    /// Whether `[owners]` lists the table.
+    pub(crate) fn is_owned(&self, table: &Table) -> bool {
+        self.0.owners.contains_key(table)
+    }
+
     /// The links that `[columns]` adds to the foreign keys.
     pub fn links(&self) -> impl Iterator<Item = (Column, Column)> {
         self.0
@@ -90,6 +109,7 @@ impl Config {
             .keys()
             .map(Table::id)
             .chain(self.0.columns.keys().cloned())
+            .chain(self.owners())
     }
 }
 
@@ -104,12 +124,12 @@ mod tests {
     #[test]
     fn a_file_names_tables_and_columns() {
         let config: Config = "types = \"crate::ids::sql\"\n[tables]\nbooks = \"BookId\"\n\
-                              [columns]\n\"loans.legacy\" = \"books\""
+                              [columns]\n\"loans.legacy\" = \"books\"\n[owners]\nloans = \"member\""
             .parse()
             .expect("a config");
         assert_eq!(config.namespace(), &Namespace::default());
         let named: Vec<_> = config.named_columns().map(|c| c.to_string()).collect();
-        assert_eq!(named, ["books.id", "loans.legacy"]);
+        assert_eq!(named, ["books.id", "loans.legacy", "loans.member"]);
         let links: Vec<_> = config.links().map(|(a, b)| format!("{a} = {b}")).collect();
         assert_eq!(links, ["loans.legacy = books.id"]);
     }
@@ -137,6 +157,10 @@ mod tests {
                  [columns]\n\"novels.id\" = \"books\""
             ))
             .contains("novels.id is the id of a table that [tables] lists")
+        );
+        assert!(
+            error(&format!("{head}[tables]\n[owners]\nbooks = \"id\""))
+                .contains("[owners] books names the row's own id")
         );
         assert!(error(&format!("{head}table = {{}}")).contains("unknown field"));
     }

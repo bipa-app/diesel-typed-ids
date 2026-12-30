@@ -65,7 +65,7 @@ impl TryFrom<String> for SqlModule {
 
 impl Table {
     /// The name of the column that names a row.
-    const ID: &str = "id";
+    pub(crate) const ID: &str = "id";
 
     /// The table's `id`.
     #[must_use]
@@ -89,11 +89,10 @@ impl SqlModule {
         format!("{self}::{id}<{plain}>")
     }
 
-    /// The `columns!` of a table, for after it.
-    pub(crate) fn columns(&self, table: &str, columns: &[&str], indent: usize) -> String {
-        let columns = columns.join(", ");
+    /// The `columns!` with this body, for after its table.
+    pub(crate) fn columns(&self, body: &str, indent: usize) -> String {
         let at = " ".repeat(indent);
-        format!("\n\n{at}{self}::columns! {{\n{at}    {table} {{ {columns} }}\n{at}}}")
+        format!("\n\n{at}{self}::columns! {{\n{at}    {body}\n{at}}}")
     }
 }
 

@@ -21,6 +21,7 @@ pub struct Generated<'a> {
 /// A table or view, and where in the file it ends.
 #[derive(Debug)]
 struct DeclaredTable {
+    table: Table,
     /// Its name in Rust.
     ident: String,
     end: usize,
@@ -49,7 +50,27 @@ impl DeclaredTable {
             end: macro_.span().byte_range().end,
             indent: macro_.span().start().column,
             columns: columns.map(|def| Declared::new(&table, def)).collect(),
+            table,
         }
+    }
+
+    /// What `columns!` says of these columns: `books of author_id { id: owned, author_id }`.
+    fn id_columns(&self, columns: &[&Declared], ids: &Assignment) -> String {
+        let owner = ids.owner(&self.table);
+        let owner = self.columns.iter().find(|at| Some(&at.column) == owner);
+        let of = owner.map_or_else(String::new, |owner| format!(" of {}", owner.ident));
+        let columns: Vec<_> = columns
+            .iter()
+            .map(|at| {
+                let mark = if ids.is_owned(&at.column) {
+                    ": owned"
+                } else {
+                    ""
+                };
+                format!("{}{mark}", at.ident)
+            })
+            .collect();
+        format!("{}{of} {{ {} }}", self.ident, columns.join(", "))
     }
 }
 
@@ -120,7 +141,7 @@ impl<'a> Generated<'a> {
                     out.push_str(&self.source[copied..value.start]);
                     out.push_str(&types.sql_type(id, &self.source[value.clone()]));
                     copied = value.end;
-                    columns.push(declared.ident.as_str());
+                    columns.push(declared);
                 } else {
                     refusals.push(Refusal::NotOneValue {
                         column: declared.column.clone(),
@@ -130,7 +151,7 @@ impl<'a> Generated<'a> {
             }
             if !columns.is_empty() {
                 out.push_str(&self.source[copied..table.end]);
-                out.push_str(&types.columns(&table.ident, &columns, table.indent));
+                out.push_str(&types.columns(&table.id_columns(&columns, ids), table.indent));
                 copied = table.end;
             }
         }
@@ -276,6 +297,12 @@ diesel::joinable!(books -> authors (author_id));
             with(SOURCE, "public", "\"books.type\" = \"books\""),
             Ok(expected)
         );
+    }
+
+    #[test]
+    fn an_owner_goes_by_its_name_in_rust() {
+        let out = with(SOURCE, "public", "[owners]\nbooks = \"type\"").expect("typed");
+        assert!(out.contains(&after_books("id: owned").replace("books {", "books of type_ {")));
     }
 
     #[test]

@@ -24,6 +24,7 @@
 mod compare;
 mod id;
 mod key;
+mod owner;
 #[cfg(feature = "uuid")]
 mod uuid_key;
 
@@ -34,6 +35,9 @@ pub use diesel;
 pub use id::SerializedRow;
 pub use id::{Holds, Id, IdSql, KeySql, Row};
 pub use key::{BaseType, ChosenKey, ColumnType, Key};
+pub use owner::{
+    FindOwned, HasOwner, IdColumn, OfOwner, Owned, OwnerNeeded, Rows, SaysWhose, Shared,
+};
 #[cfg(feature = "uuid")]
 pub use uuid_key::{NotAKey, UuidV4, UuidV7};
 

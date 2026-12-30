@@ -96,6 +96,42 @@ fn a_listed_table_moves_with_every_column_that_leads_to_it() {
 }
 
 #[test]
+fn every_column_that_holds_an_owned_id_says_so() {
+    let owners = |owners: &str| {
+        let tables = format!("authors = \"AuthorId\"\nbooks = \"BookId\"\n[owners]\n{owners}");
+        typed(&tables, &[])
+    };
+    let columns = |out: &str| -> Vec<_> {
+        let changed = changed(out).into_iter();
+        changed.filter(|line| line.contains("columns!")).collect()
+    };
+    assert_eq!(
+        columns(&owners("books = \"author_id\"").expect("typed")),
+        [
+            "crate::ids::sql::columns! {\n    authors { id }\n}",
+            "crate::ids::sql::columns! {\n    \
+             books of author_id { id: owned, author_id, sequel_of: owned }\n}",
+            "crate::ids::sql::columns! {\n    book_loans { book_id: owned }\n}",
+        ]
+    );
+    let of_two = owners("books = \"author_id\"\nloans = \"lent_at\"").expect("typed");
+    assert!(of_two.contains("book_loans of lent_at { book_id: owned }"));
+    assert_eq!(
+        refusals(owners("books = \"publisher_id\"\nshelves = \"room_id\"")),
+        [Refusal::NothingOwned("shelves".to_owned().into())]
+    );
+    assert_eq!(
+        refusals(owners("books = \"publisher_id\"")),
+        [Refusal::Missing(column("books.publisher_id"))]
+    );
+    assert_eq!(
+        refusals(owners("loans = \"lent_at\"")),
+        [Refusal::NothingOwned("loans".to_owned().into())],
+        "nobody owns a book, so no key of one asks for an owner"
+    );
+}
+
+#[test]
 fn a_key_to_another_column_is_no_link_to_the_id() {
     let books = "books = \"BookId\"";
     assert_eq!(

@@ -54,6 +54,7 @@ A project can bring a key type of its own by implementing `Key`.
 | `books::id.eq(author)`, `books::table.find(author)` | the same |
 | `diesel::select(7.into_sql::<sql::BookId<Int4>>())` | a key filters, and nothing selects it |
 | `books::author_id.eq(7)` in `set` or `values` | a key filters, and writes nothing |
+| `notes::id.eq(7)`, where a note [belongs to someone](#rows-that-belong-to-someone) | it does not say whose |
 | `events::id.eq(7_i32)`, `sql::EventId<Int4>` | an `EventId` holds an `i64` |
 | `min` and `max` of `sessions::id` | Postgres has them for UUIDs only from 18 on |
 
@@ -76,9 +77,31 @@ A column of `sql::columns!` compares with a key in `eq`, `ne`, `gt`, `ge`, `lt`,
 
 A nullable column takes a key as well, and no `Option` of one: `= NULL` matches no row. With an id or an expression, these methods return exactly what Diesel's do. Anything but a column that `sql::columns!` lists keeps Diesel's comparisons, which refuse a plain key: `books::id.nullable()`, a field of an alias, and a query in a function with `#[auto_type]`.
 
+## Rows that belong to someone
+
+A key from a request can be anyone's. For a table whose rows have an owner, a query that has only a key has to say whose row it wants:
+
+```rust
+sql::columns! { notes of author_id { id: owned, author_id } }
+
+notes::table.filter(notes::id.eq(7).of(author))      // id = 7 AND author_id = 41
+notes::table.find(7).of(author)                      // the same
+notes::table.filter(notes::id.eq(7).any_owner())     // id = 7, said on purpose
+notes::table.filter(notes::id.eq(7))                 // error: a key of `notes::id` does not say whose row it is
+notes::table.filter(notes::id.eq(note))              // an id: a query returned it, so nobody asks
+```
+
+- **Every comparison asks**, `eq_any` and `gt` as well as `eq`, and so does a foreign key that holds the id, `bookmarks { note_id: owned }`.
+- **`of` uses the owner of the table that the column is in**, `bookmarks of reader { note_id: owned }`. A table that names none has only `any_owner`.
+- **The owner is an id or a key.** If it is itself a row that belongs to someone, as in `drafts of note_id { id: owned, note_id: owned }`, a key of it would leave the same question open, so `of` takes only its id.
+- **A new row says it in its own columns**, so `values((sessions::id.eq(key), sessions::user_id.eq(user)))` needs neither.
+
+`typed-schema` writes the `of` and each `owned` from the tables' owners in its config. By hand, mark every column that holds the id: one that is not marked takes a key without asking.
+
 ## What it does not stop
 
 - Hand-written SQL: `sql::<sql::BookId<Int4>>("7")` and `sql_query` with `QueryableByName` say what type they return, and Diesel believes them.
+- `any_owner()` where the row is someone's. It is there to be searched for and read in review.
 - An id that becomes a number again. `books::id.eq(*author)` compares a book with an author's `i32`, and compiles as any other number does. The query then finds another book or none, and returns an id of that. Pass the id on, not its number.
 - Bytes written by hand: `BookId::from_sql(PgValue::new(…))`. Diesel keeps `PgValue::new` behind a feature, and `diesel-async` turns that feature on. No types can close this, because decoding is how an id is read; refuse `PgValue::new` in review or with a lint.
 
@@ -102,6 +125,10 @@ books = "BookId"
 # database has no key that says so.
 [columns]
 "loans.legacy_book" = "books"
+
+# Whose a row is, for the tables whose rows belong to someone.
+[owners]
+notes = "author_id"
 ```
 
 It puts the id around the type Diesel wrote, `Int8` to `sql::EventId<Int8>`, writes the table's `sql::columns!` after it, and changes nothing else. Whether that type can hold the id is for the compiler to say. Diesel's own parser of `table!` and `view!` reads the file, so any layout will do, a hand-written one too.
@@ -110,7 +137,8 @@ It refuses what is unclear, and lists every refusal at once:
 
 - a listed table, or a column that holds its id, which the schema doesn't have;
 - a column that holds a typed id and more than one value, such as an `Array<Int4>`;
-- an `id` that is also another table's id: one row, two names. If they are the same on purpose, as a view's is, say so in `[columns]`.
+- an `id` that is also another table's id: one row, two names. If they are the same on purpose, as a view's is, say so in `[columns]`;
+- an owner of a table that holds no id of an owned table: nothing would ask for it.
 
 It reads `public`. For another schema of the database, add `namespace = "audit"` to the file.
 

@@ -1,6 +1,6 @@
 //! What the comparisons of an id column take: Diesel's, and keys from outside.
 
-use crate::{ChosenKey, Holds, IdSql, KeySql, Row};
+use crate::{ChosenKey, Holds, IdColumn, IdSql, KeySql, Row, Rows};
 use diesel::{
     Column, ExpressionMethods, Insertable, Table,
     backend::Backend,
@@ -81,14 +81,15 @@ macro_rules! comparisons {
 
         impl<C, ST, T> $compare<T, Outside> for C
         where
-            C: ExpressionMethods<SqlType = ST>,
+            C: ExpressionMethods<SqlType = ST> + IdColumn,
             $($outside)*
         {
             type Bound = $unread;
-            type Compared<E> = Filter<E>;
+            type Compared<E> = <C::Rows as Rows>::Compared<C, Filter<E>>;
 
-            $(fn $name(self, other: T) -> Filter<dsl::$made<C, Self::Bound>> {
-                Filter(ExpressionMethods::$name(self, Unread($bind(other), PhantomData)))
+            $(fn $name(self, other: T) -> Self::Compared<dsl::$made<C, Self::Bound>> {
+                let other = Unread($bind(other), PhantomData);
+                C::Rows::compared(Filter(ExpressionMethods::$name(self, other)))
             })+
         }
     };
@@ -227,15 +228,16 @@ impl<Tab: FindDsl<T>, T> Find<T, Typed> for Tab {
 impl<Tab, C, ST, T> Find<T, Outside> for Tab
 where
     Tab: Table<PrimaryKey = C> + FilterDsl<Filter<dsl::Eq<C, KeyOfColumn<ST>>>>,
-    C: ExpressionMethods<SqlType = ST>,
+    C: ExpressionMethods<SqlType = ST> + IdColumn,
     ST: IdColumnSql,
     T: Borrow<KeyOf<ST>>,
 {
-    type Found = dsl::Filter<Tab, Filter<dsl::Eq<C, KeyOfColumn<ST>>>>;
+    type Found = <C::Rows as Rows>::Found<Tab, C, Filter<dsl::Eq<C, KeyOfColumn<ST>>>>;
 
     fn find(self, id: T) -> Self::Found {
         let column = self.primary_key();
-        FilterDsl::filter(self, Compare::<T, Outside>::eq(column, id))
+        let id = Unread(one(id), PhantomData);
+        C::Rows::found(self, Filter(ExpressionMethods::eq(column, id)))
     }
 }
 
@@ -290,9 +292,17 @@ where
 /// books::table.find(7).filter(books::author_id.eq_any([1, 2]));
 /// # }
 /// ```
+///
+/// `books of author_id { id: owned, author_id }` says that a book belongs to its author. A key of an
+/// `owned` column is no filter by itself: an [`OwnerNeeded`](crate::OwnerNeeded) has `of` and
+/// `any_owner`. The mark goes on every column that holds such an id, in any table.
 #[macro_export]
 macro_rules! id_columns {
-    ($table:ident { $($column:ident),+ $(,)? }) => {
+    ($table:ident $(of $owner:ident)? { $($column:ident $(: $rows:ident)?),+ $(,)? }) => {
+        $(impl $crate::HasOwner for $table::table {
+            type Owner = $table::$owner;
+        })?
+
         impl $table::table {
             /// Diesel's, and with a key from outside too.
             pub fn find<T, How>(self, id: T) -> <Self as $crate::Find<T, How>>::Found
@@ -303,11 +313,18 @@ macro_rules! id_columns {
             }
         }
 
-        $(impl $table::$column {
+        $(impl $crate::IdColumn for $table::$column {
+            type Table = $table::table;
+            type Rows = $crate::id_columns!(@rows $($rows)?);
+        }
+
+        impl $table::$column {
             $crate::id_columns! { @compare Compare eq Eq, ne NotEq, gt Gt, ge GtEq, lt Lt, le LtEq }
             $crate::id_columns! { @compare CompareAny eq_any EqAny, ne_all NeAll }
         })+
     };
+    (@rows) => { $crate::Shared };
+    (@rows owned) => { $crate::Owned };
     (@compare $compare:ident $($name:ident $made:ident),+) => {$(
         /// Diesel's, and with a key from outside too.
         pub fn $name<T, How>(

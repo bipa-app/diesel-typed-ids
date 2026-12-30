@@ -1,4 +1,5 @@
 //! The queries an id takes part in, against Postgres: `TEST_DATABASE_URL`, temporary tables only.
+#![allow(missing_docs)] // of the table! here
 
 use diesel::{
     dsl::{self, max},
@@ -8,8 +9,24 @@ use diesel::{
 };
 use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl, SimpleAsyncConnection as _};
 use diesel_typed_ids::UuidV7;
-use refused::{AuthorId, BookId, EventId, SessionId, authors, books, events, sessions};
+use refused::{
+    AuthorId, BookId, DraftId, EventId, NoteId, SessionId, authors, books, drafts, events, notes,
+    sessions, sql, stars,
+};
 use uuid::Uuid;
+
+// Not in the crate of the ids, and of an owner whose own id has no type yet.
+diesel::table! {
+    use diesel::sql_types::*;
+    use super::sql;
+
+    bookmarks (id) {
+        id -> Int4,
+        note_id -> sql::NoteId<Int4>,
+        reader -> Int4,
+    }
+}
+sql::columns! { bookmarks of reader { note_id: owned } }
 
 struct World {
     conn: AsyncPgConnection,
@@ -281,6 +298,197 @@ async fn a_comparison_is_a_plain_value_as_diesels_is() {
     plain(books::id.eq(7));
     let list = books::id.eq_any([7]);
     assert_eq!(format!("{:?}", list.clone()), format!("{list:?}"));
+}
+
+struct Notes {
+    conn: AsyncPgConnection,
+    /// Whose `first` is.
+    author: AuthorId,
+    other: AuthorId,
+    /// 90, and 91 is a reply to it by `other`.
+    first: NoteId,
+    reply: NoteId,
+}
+
+async fn notes() -> Notes {
+    let World {
+        mut conn, author, ..
+    } = world().await;
+    conn.batch_execute(
+        "CREATE TEMP TABLE notes (id int GENERATED ALWAYS AS IDENTITY (START 90) PRIMARY KEY, \
+         author_id int NOT NULL REFERENCES authors, reply_to int REFERENCES notes); \
+         CREATE TEMP TABLE drafts (id uuid PRIMARY KEY, note_id int NOT NULL REFERENCES notes); \
+         CREATE TEMP TABLE stars (note_id int PRIMARY KEY REFERENCES notes, count int NOT NULL); \
+         CREATE TEMP TABLE bookmarks (id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, \
+         note_id int NOT NULL REFERENCES notes, reader int NOT NULL);",
+    )
+    .await
+    .expect("tables");
+    let other = diesel::insert_into(authors::table)
+        .values(authors::name.eq("Machado"))
+        .returning(authors::id)
+        .get_result(&mut conn)
+        .await
+        .expect("another author");
+    let first = diesel::insert_into(notes::table)
+        .values(notes::author_id.eq(author))
+        .returning(notes::id)
+        .get_result(&mut conn)
+        .await
+        .expect("a note");
+    let reply = diesel::insert_into(notes::table)
+        .values((notes::author_id.eq(other), notes::reply_to.eq(first)))
+        .returning(notes::id)
+        .get_result(&mut conn)
+        .await
+        .expect("a reply");
+    Notes {
+        conn,
+        author,
+        other,
+        first,
+        reply,
+    }
+}
+
+#[tokio::test]
+async fn a_number_finds_a_row_of_its_owner_only() {
+    let mut world = notes().await;
+    let (author, other, first, reply) = (world.author, world.other, world.first, world.reply);
+    assert_eq!((*first, *reply), (90, 91));
+    let mut found = async |only: notes::BoxedQuery<'static, Pg>| {
+        only.order(notes::id)
+            .select(notes::id)
+            .load::<NoteId>(&mut world.conn)
+            .await
+            .expect("notes")
+    };
+    let only = |filter| notes::table.filter(filter);
+    assert_eq!(
+        found(only(notes::id.eq(90).of(author)).into_boxed()).await,
+        [first]
+    );
+    assert_eq!(
+        found(only(notes::id.eq(90).of(other)).into_boxed()).await,
+        []
+    );
+    assert_eq!(
+        found(notes::table.find(90).of(author).into_boxed()).await,
+        [first]
+    );
+    assert_eq!(
+        found(notes::table.find(90).of(other).into_boxed()).await,
+        []
+    );
+    let by_number = notes::table.filter(notes::id.eq(90).of(*author));
+    assert_eq!(found(by_number.into_boxed()).await, [first]);
+    let list = notes::table.filter(notes::id.eq_any([90, 91]).of(other));
+    assert_eq!(found(list.into_boxed()).await, [reply]);
+    let after = notes::table.filter(notes::id.gt(89).of(author));
+    assert_eq!(found(after.into_boxed()).await, [first]);
+    let either = notes::id.eq(90).of(other).or(notes::id.eq(91).of(other));
+    assert_eq!(
+        found(notes::table.filter(either).into_boxed()).await,
+        [reply],
+        "the owner belongs to its own key"
+    );
+    let replies = notes::table.filter(notes::reply_to.eq(90).of(other));
+    assert_eq!(found(replies.into_boxed()).await, [reply]);
+}
+
+#[tokio::test]
+async fn a_number_finds_anyones_row_if_the_query_says_so() {
+    let mut world = notes().await;
+    let found: NoteId = notes::table
+        .filter(notes::id.eq(90).any_owner())
+        .select(notes::id)
+        .first(&mut world.conn)
+        .await
+        .expect("the note");
+    assert_eq!(found, world.first);
+    let moved: NoteId = diesel::update(notes::table.find(91).any_owner())
+        .set(notes::author_id.eq(world.author))
+        .returning(notes::id)
+        .get_result(&mut world.conn)
+        .await
+        .expect("the reply");
+    assert_eq!(moved, world.reply);
+    let not_mine = diesel::update(notes::table.find(91).of(world.other))
+        .set(notes::author_id.eq(world.other))
+        .execute(&mut world.conn)
+        .await;
+    assert_eq!(not_mine, Ok(0));
+}
+
+/// As Diesel has it: nobody asks whose row an id is, because a query returned it.
+#[tokio::test]
+async fn an_id_needs_no_owner() {
+    #[dsl::auto_type]
+    fn by(note: NoteId) -> _ {
+        notes::table
+            .find(note)
+            .filter(notes::id.eq(note))
+            .select(notes::id)
+    }
+    let mut world = notes().await;
+    let found: NoteId = by(world.first)
+        .first(&mut world.conn)
+        .await
+        .expect("the note");
+    assert_eq!(found, world.first);
+}
+
+#[tokio::test]
+async fn a_foreign_key_asks_for_the_owner_of_its_own_table() {
+    let mut world = notes().await;
+    diesel::insert_into(bookmarks::table)
+        .values((bookmarks::note_id.eq(world.first), bookmarks::reader.eq(12)))
+        .execute(&mut world.conn)
+        .await
+        .expect("a bookmark");
+    diesel::insert_into(stars::table)
+        .values((stars::note_id.eq(world.first), stars::count.eq(3)))
+        .execute(&mut world.conn)
+        .await
+        .expect("stars");
+    for (reader, expected) in [(12, Some(world.first)), (13, None)] {
+        let found: Option<NoteId> = bookmarks::table
+            .filter(bookmarks::note_id.eq(90).of(reader))
+            .select(bookmarks::note_id)
+            .first(&mut world.conn)
+            .await
+            .optional()
+            .expect("bookmarks");
+        assert_eq!(found, expected);
+    }
+    let count: i32 = stars::table
+        .find(90)
+        .any_owner()
+        .select(stars::count)
+        .first(&mut world.conn)
+        .await
+        .expect("stars");
+    assert_eq!(count, 3);
+}
+
+#[tokio::test]
+async fn a_new_row_takes_its_own_key_and_an_owner_that_is_read_first() {
+    let mut world = notes().await;
+    let key = UuidV7::try_from(Uuid::now_v7()).expect("a version 7");
+    let draft: DraftId = diesel::insert_into(drafts::table)
+        .values((drafts::id.eq(key), drafts::note_id.eq(world.first)))
+        .returning(drafts::id)
+        .get_result(&mut world.conn)
+        .await
+        .expect("a draft");
+    let found: DraftId = drafts::table
+        .find(key)
+        .of(world.first)
+        .select(drafts::id)
+        .first(&mut world.conn)
+        .await
+        .expect("the draft");
+    assert_eq!(found, draft);
 }
 
 /// A schema on its way: the tables of the ids are typed, and this one's columns are not yet.

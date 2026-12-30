@@ -20,6 +20,9 @@ pub enum Refusal {
         /// Its type, as the schema has it.
         is: String,
     },
+    /// `[owners]` lists the table, and no key from outside would ask for the owner: its own id and the
+    /// ids it points to belong to nobody.
+    NothingOwned(Table),
     /// The config or a foreign key names a column that the schema lacks.
     Missing(Column),
 }
@@ -36,6 +39,10 @@ impl fmt::Display for Refusal {
             Self::NotOneValue { column, is } => {
                 write!(f, "{column} is {is}, and an id is one value")
             }
+            Self::NothingOwned(table) => write!(
+                f,
+                "[owners] lists {table}, which holds no typed id of a table with an owner"
+            ),
             Self::Missing(column) => write!(f, "the schema has no column {column}"),
         }
     }
