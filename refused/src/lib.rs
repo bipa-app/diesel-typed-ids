@@ -57,11 +57,36 @@ diesel::table! {
     }
 }
 
+// Its rows are books, and have their ids.
+diesel::table! {
+    use diesel::sql_types::*;
+    use super::sql;
+
+    covers (id) {
+        id -> sql::BookId<Int4>,
+        color -> Text,
+    }
+}
+
+// Nothing but foreign keys.
+diesel::table! {
+    use diesel::sql_types::*;
+    use super::sql;
+
+    pins (book_id, author_id) {
+        book_id -> sql::BookId<Int4>,
+        author_id -> sql::AuthorId<Int4>,
+    }
+}
+
 sql::columns! { authors { id } }
 sql::columns! { books { id, author_id, sequel_of } }
 sql::columns! { events { id, caused_by, book_id } }
 sql::columns! { sessions { id, parent } }
+sql::columns! { covers { id } }
+sql::columns! { pins { book_id, author_id } }
 
 diesel::joinable!(books -> authors (author_id));
+diesel::joinable!(covers -> books (id));
 diesel::joinable!(events -> books (book_id));
-diesel::allow_tables_to_appear_in_same_query!(authors, books, events, sessions);
+diesel::allow_tables_to_appear_in_same_query!(authors, books, covers, events, pins, sessions);

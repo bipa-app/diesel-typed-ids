@@ -5,7 +5,9 @@ use std::{
     io::Write as _,
     process::{Command, Stdio},
 };
-use typed_schema::{Column, Config, Namespace, Refusal, Refusals, foreign_keys, typed_schema};
+use typed_schema::{
+    Column, Config, Namespace, Refusal, Refusals, Typed, foreign_keys, typed_schema,
+};
 
 const SCHEMA: &str = r#"// @generated automatically by Diesel CLI.
 
@@ -46,16 +48,13 @@ fn column(text: &str) -> Column {
     text.parse().expect("a column")
 }
 
-fn config(tables: &str) -> Config {
-    format!("types = \"crate::ids::sql\"\n[tables]\n{tables}")
+fn typed(config: &str, more_keys: &[(&str, &str)]) -> anyhow::Result<Typed> {
+    let config: Config = format!("types = \"crate::ids::sql\"\n{config}")
         .parse()
-        .expect("a config")
-}
-
-fn typed(tables: &str, more_keys: &[(&str, &str)]) -> anyhow::Result<String> {
+        .expect("a config");
     let keys = KEYS.iter().chain(more_keys);
     let keys = keys.map(|(from, to)| (column(from), column(to)));
-    typed_schema(&config(tables), keys, SCHEMA)
+    typed_schema(&config, keys, SCHEMA)
 }
 
 /// The lines that changed, as `old => new`, and then the ones that are new.
@@ -74,16 +73,54 @@ fn changed(out: &str) -> Vec<String> {
         .collect()
 }
 
-fn refusals(result: anyhow::Result<String>) -> Vec<Refusal> {
+fn refusals(result: anyhow::Result<Typed>) -> Vec<Refusal> {
     let error = result.expect_err("refused");
     let refusals: &Refusals = error.downcast_ref().expect("refusals");
     refusals.all().to_vec()
 }
 
 #[test]
-fn a_listed_table_moves_with_every_column_that_leads_to_it() {
+fn a_table_is_typed_with_every_column_that_leads_to_it_and_nothing_to_write() {
+    let all = typed("", &[]).expect("typed");
     assert_eq!(
-        changed(&typed("books = \"BookId\"", &[]).expect("typed")),
+        changed(&all.schema),
+        [
+            "id -> Int4, => id -> crate::ids::sql::AuthorId<Int4>,",
+            "id -> Int4, => id -> crate::ids::sql::BookId<Int4>,",
+            "author_id -> Int4, => author_id -> crate::ids::sql::AuthorId<Int4>,",
+            "sequel_of -> Nullable<Int4>, => sequel_of -> Nullable<crate::ids::sql::BookId<Int4>>,",
+            "book_id -> Int4, => book_id -> crate::ids::sql::BookId<Int4>,",
+            "crate::ids::sql::columns! {\n    authors { id }\n}",
+            "crate::ids::sql::columns! {\n    books { id, author_id, sequel_of }\n}",
+            "crate::ids::sql::columns! {\n    book_loans { book_id }\n}",
+        ]
+    );
+    assert_eq!(
+        all.ids,
+        "// @generated automatically by typed-schema.\n\n\
+         diesel_typed_ids::ids! {\n    AuthorId,\n    BookId,\n}\n"
+    );
+}
+
+#[test]
+fn a_table_whose_id_is_another_tables_id_has_that_type() {
+    let out = typed("", &[("authors.id", "books.id")]).expect("typed");
+    assert_eq!(
+        changed(&out.schema)[..3],
+        [
+            "id -> Int4, => id -> crate::ids::sql::BookId<Int4>,",
+            "id -> Int4, => id -> crate::ids::sql::BookId<Int4>,",
+            "author_id -> Int4, => author_id -> crate::ids::sql::BookId<Int4>,",
+        ]
+    );
+    assert!(out.ids.contains("BookId") && !out.ids.contains("AuthorId"));
+}
+
+#[test]
+fn a_table_that_has_not_moved_stays_as_it_was() {
+    let books = typed("untyped = [\"authors\"]", &[]).expect("typed");
+    assert_eq!(
+        changed(&books.schema),
         [
             "id -> Int4, => id -> crate::ids::sql::BookId<Int4>,",
             "sequel_of -> Nullable<Int4>, => sequel_of -> Nullable<crate::ids::sql::BookId<Int4>>,",
@@ -92,41 +129,40 @@ fn a_listed_table_moves_with_every_column_that_leads_to_it() {
             "crate::ids::sql::columns! {\n    book_loans { book_id }\n}",
         ]
     );
-    assert_eq!(typed("", &[]).expect("typed"), SCHEMA);
+    let none = typed("untyped = [\"authors\", \"books\"]", &[]).expect("typed");
+    assert_eq!(none.schema, SCHEMA);
+    assert!(!none.ids.contains("ids!"));
 }
 
 #[test]
 fn a_key_to_another_column_is_no_link_to_the_id() {
-    let books = "books = \"BookId\"";
     assert_eq!(
-        typed(books, &[("authors.name", "books.pages")]).expect("typed"),
-        typed(books, &[]).expect("typed")
+        typed("", &[("authors.name", "books.pages")]).expect("typed"),
+        typed("", &[]).expect("typed")
     );
 }
 
 #[test]
 fn a_column_keeps_its_own_type_for_the_compiler_to_judge() {
-    let out = typed("books = \"BookId\"", &[("loans.lent_at", "books.id")]).expect("typed");
-    assert!(out.contains("lent_at -> crate::ids::sql::BookId<Timestamptz>,"));
+    let out = typed("", &[("loans.lent_at", "books.id")]).expect("typed");
+    let lent_at = "lent_at -> crate::ids::sql::BookId<Timestamptz>,";
+    assert!(out.schema.contains(lent_at));
 }
 
 #[test]
 fn a_schema_that_lacks_a_column_is_refused() {
     assert_eq!(
-        refusals(typed("shelves = \"ShelfId\"", &[])),
-        [Refusal::Missing(column("shelves.id"))],
-        "a table the config lists"
+        refusals(typed("[columns]\n\"loans.copy_id\" = \"books\"", &[])),
+        [Refusal::Missing(column("loans.copy_id"))],
+        "a column that the config names"
     );
     assert_eq!(
-        refusals(typed(
-            "books = \"BookId\"",
-            &[("books.copy_of", "books.id")]
-        )),
+        refusals(typed("", &[("books.copy_of", "books.id")])),
         [Refusal::Missing(column("books.copy_of"))],
         "a column of a table that the schema has"
     );
     assert!(
-        typed("books = \"BookId\"", &[("shelves.book_id", "books.id")]).is_ok(),
+        typed("", &[("shelves.book_id", "books.id")]).is_ok(),
         "print-schema may leave out a table"
     );
 }
@@ -134,11 +170,10 @@ fn a_schema_that_lacks_a_column_is_refused() {
 #[test]
 fn an_id_with_two_names_is_refused() {
     assert_eq!(
-        refusals(typed("books = \"BookId\"", &[("authors.id", "books.id")])),
-        [Refusal::SharedId {
-            id: column("authors.id"),
-            of: "books".to_owned().into(),
-        }]
+        refusals(typed("", &[("books.sequel_of", "authors.id")])),
+        [Refusal::SharedId(
+            ["authors.id", "books.id"].map(column).into()
+        )]
     );
 }
 
@@ -182,12 +217,15 @@ fn keys_come_from_the_database_column_by_column() {
 }
 
 #[test]
-fn the_command_reads_a_schema_and_writes_it_typed() {
+fn the_command_reads_a_schema_and_writes_two_files() {
+    let folder = std::env::temp_dir().join(format!("typed-schema-{}", std::process::id()));
+    std::fs::create_dir(&folder).expect("a folder of its own");
+    let ids = folder.join("ids.rs");
     let run = |config: &str| {
-        let path = std::env::temp_dir().join(format!("typed-ids-{}.toml", std::process::id()));
+        let path = folder.join("typed-ids.toml");
         std::fs::write(&path, config).expect("the config");
         let mut command = Command::new(env!("CARGO_BIN_EXE_typed-schema"))
-            .arg(&path)
+            .args([&path, &ids])
             .env("DATABASE_URL", test_database())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -198,7 +236,6 @@ fn the_command_reads_a_schema_and_writes_it_typed() {
         stdin.write_all(SCHEMA.as_bytes()).expect("the schema");
         drop(stdin);
         let output = command.wait_with_output().expect("it ends");
-        std::fs::remove_file(&path).expect("remove the config");
         let text = |bytes| String::from_utf8(bytes).expect("UTF-8");
         (
             output.status.success(),
@@ -206,13 +243,21 @@ fn the_command_reads_a_schema_and_writes_it_typed() {
             text(output.stderr),
         )
     };
-    let head = "types = \"crate::ids::sql\"\nnamespace = \"typed_schema_none\"\n[tables]\n";
-    assert_eq!(run(head), (true, SCHEMA.to_owned(), String::new()));
-    let (success, out, error) = run(&format!("{head}books = \"BookId\"\nshelves = \"ShelfId\""));
-    assert!(!success);
-    assert_eq!(out, "", "a refused schema is not written");
+    let head = "types = \"crate::ids::sql\"\n";
+    let refused = run(&format!("{head}untyped = [\"shelves\"]"));
+    let written = ids.exists();
+    let typed = run(&format!("{head}untyped = [\"authors\"]"));
+    let declared = std::fs::read_to_string(&ids);
+    std::fs::remove_dir_all(&folder).expect("remove the folder");
+
+    let error = "Error: `untyped` lists shelves, a table that the schema lacks\n";
+    assert_eq!(refused, (false, String::new(), error.to_owned()));
+    assert!(!written, "nothing is written of a refused schema");
+    let (success, schema, error) = typed;
+    assert_eq!((success, error.as_str()), (true, ""));
+    assert!(schema.contains("id -> crate::ids::sql::BookId<Int4>,"));
     assert_eq!(
-        error,
-        "Error: the schema has no column books.id\nthe schema has no column shelves.id\n"
+        declared.expect("the ids"),
+        "// @generated automatically by typed-schema.\n\ndiesel_typed_ids::ids! {\n    BookId,\n}\n"
     );
 }

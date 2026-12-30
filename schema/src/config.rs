@@ -1,9 +1,12 @@
 //! `typed-ids.toml`.
 
-use crate::names::{Column, IdName, Namespace, SqlModule, Table};
-use std::{collections::BTreeMap, str::FromStr};
+use crate::names::{Column, IdName, KeyType, Namespace, SqlModule, Table};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    str::FromStr,
+};
 
-/// Which tables' ids have a SQL type of their own. One that exists is consistent.
+/// What the database doesn't say about its ids. One that exists is consistent.
 #[derive(Debug, serde::Deserialize)]
 #[serde(try_from = "File")]
 pub struct Config(File);
@@ -16,10 +19,17 @@ struct File {
     types: SqlModule,
     #[serde(default)]
     namespace: Namespace,
-    /// Each table that moved, and its id.
-    tables: BTreeMap<Table, IdName>,
-    /// Columns that hold a moved table's id by the word of this file: the database has no key that
-    /// says so, or the column is an `id` itself.
+    /// The tables whose ids stay as Diesel wrote them.
+    #[serde(default)]
+    untyped: BTreeSet<Table>,
+    /// The ids that are not called after their table.
+    #[serde(default)]
+    names: BTreeMap<Table, IdName>,
+    /// What an id holds, for each SQL type that doesn't say it: a domain's, or `Uuid`.
+    #[serde(default)]
+    keys: BTreeMap<String, KeyType>,
+    /// Columns that hold a table's id by the word of this file: the database has no key that says so,
+    /// or the column is an `id` itself.
     #[serde(default)]
     columns: BTreeMap<Column, Table>,
 }
@@ -29,14 +39,9 @@ impl TryFrom<File> for Config {
 
     fn try_from(file: File) -> Result<Self, String> {
         for (column, table) in &file.columns {
-            if !file.tables.contains_key(table) {
+            if file.untyped.contains(table) {
                 return Err(format!(
-                    "[columns] {column} names {table}, which [tables] does not list"
-                ));
-            }
-            if column.is_id() && file.tables.contains_key(&column.table) {
-                return Err(format!(
-                    "[columns] {column} is the id of a table that [tables] lists"
+                    "[columns] {column} names {table}, which `untyped` lists"
                 ));
             }
         }
@@ -59,37 +64,52 @@ impl Config {
         &self.0.types
     }
 
-    /// The schema of the database whose tables move, `public` if the file names none.
+    /// The schema of the database that is typed, `public` if the file names none.
     #[must_use]
     pub fn namespace(&self) -> &Namespace {
         &self.0.namespace
     }
 
-    /// The tables that moved, each with its id.
-    pub fn tables(&self) -> impl Iterator<Item = (&Table, &IdName)> {
-        self.0.tables.iter()
+    /// Whether the table's id stays as Diesel wrote it.
+    pub(crate) fn is_untyped(&self, table: &Table) -> bool {
+        self.0.untyped.contains(table)
     }
 
-    /// Whether `[columns]` says that the column holds the table's id.
-    pub(crate) fn says(&self, column: &Column, table: &Table) -> bool {
-        self.0.columns.get(column) == Some(table)
+    /// The id's name, for a table that it is not called after.
+    pub(crate) fn name(&self, table: &Table) -> Option<&IdName> {
+        self.0.names.get(table)
+    }
+
+    /// What an id holds whose column has this SQL type, if that is known.
+    pub(crate) fn key(&self, sql_type: &str) -> Option<KeyType> {
+        let named = self.0.keys.get(sql_type).cloned();
+        named.or_else(|| KeyType::of(sql_type))
+    }
+
+    /// The tables that stay as Diesel wrote them, which the schema has to have.
+    pub(crate) fn untyped(&self) -> impl Iterator<Item = &Table> {
+        self.0.untyped.iter()
+    }
+
+    /// The tables whose ids `[names]` names.
+    pub(crate) fn named(&self) -> impl Iterator<Item = &Table> {
+        self.0.names.keys()
+    }
+
+    /// The tables whose ids `[columns]` gives to a column.
+    pub(crate) fn linked(&self) -> impl Iterator<Item = &Table> {
+        self.0.columns.values()
+    }
+
+    /// The columns that the file names, which the schema has to have.
+    pub(crate) fn columns(&self) -> impl Iterator<Item = &Column> {
+        self.0.columns.keys()
     }
 
     /// The links that `[columns]` adds to the foreign keys.
     pub fn links(&self) -> impl Iterator<Item = (Column, Column)> {
-        self.0
-            .columns
-            .iter()
-            .map(|(column, table)| (column.clone(), table.id()))
-    }
-
-    /// The columns the file names, which the schema has to have.
-    pub(crate) fn named_columns(&self) -> impl Iterator<Item = Column> {
-        self.0
-            .tables
-            .keys()
-            .map(Table::id)
-            .chain(self.0.columns.keys().cloned())
+        let columns = self.0.columns.iter();
+        columns.map(|(column, table)| (column.clone(), table.id()))
     }
 }
 
@@ -98,46 +118,50 @@ mod tests {
     use super::*;
 
     fn error(text: &str) -> String {
-        text.parse::<Config>().expect_err("refused").to_string()
+        format!("types = \"ids::sql\"\n{text}")
+            .parse::<Config>()
+            .expect_err("refused")
+            .to_string()
     }
 
     #[test]
-    fn a_file_names_tables_and_columns() {
-        let config: Config = "types = \"crate::ids::sql\"\n[tables]\nbooks = \"BookId\"\n\
-                              [columns]\n\"loans.legacy\" = \"books\""
+    fn a_file_says_what_the_database_does_not() {
+        let config: Config = "types = \"crate::ids::sql\"\n\
+                              untyped = [\"books\"]\n[names]\nloans = \"LendingId\"\n\
+                              [keys]\nUuidv7 = \"diesel_typed_ids::UuidV7\"\n\
+                              [columns]\n\"fines.legacy\" = \"loans\""
             .parse()
             .expect("a config");
         assert_eq!(config.namespace(), &Namespace::default());
-        let named: Vec<_> = config.named_columns().map(|c| c.to_string()).collect();
-        assert_eq!(named, ["books.id", "loans.legacy"]);
+        let [books, loans]: [Table; 2] = ["books", "loans"].map(|name| name.to_owned().into());
+        assert!(config.is_untyped(&books) && !config.is_untyped(&loans));
+        assert_eq!(
+            config.name(&loans).expect("a name").to_string(),
+            "LendingId"
+        );
+        let key = |sql_type: &str| config.key(sql_type).map(|key| key.to_string());
+        assert_eq!(key("Uuidv7").as_deref(), Some("diesel_typed_ids::UuidV7"));
+        assert_eq!(key("Int8").as_deref(), Some("i64"));
+        assert_eq!(key("Uuid"), None, "it does not say which version");
         let links: Vec<_> = config.links().map(|(a, b)| format!("{a} = {b}")).collect();
-        assert_eq!(links, ["loans.legacy = books.id"]);
+        assert_eq!(links, ["fines.legacy = loans.id"]);
     }
 
     #[test]
     fn an_inconsistent_file_is_no_config() {
-        let head = "types = \"ids::sql\"\n";
-        assert!(
-            error(&format!(
-                "{head}[tables]\n[columns]\n\"loans.legacy\" = \"books\""
-            ))
-            .contains("loans.legacy names books, which [tables] does not list")
-        );
-        assert!(
-            error(&format!("{head}[tables]\nbooks = \"Book Id\""))
-                .contains("not a Rust type's name")
-        );
-        assert!(
-            error(&format!("{head}[tables]\n[columns]\nlegacy = \"books\""))
-                .contains("not \"table.column\"")
-        );
-        assert!(
-            error(&format!(
-                "{head}[tables]\nbooks = \"BookId\"\nnovels = \"NovelId\"\n\
-                 [columns]\n\"novels.id\" = \"books\""
-            ))
-            .contains("novels.id is the id of a table that [tables] lists")
-        );
-        assert!(error(&format!("{head}table = {{}}")).contains("unknown field"));
+        for (text, expected) in [
+            (
+                "untyped = [\"books\"]\n[columns]\n\"loans.legacy\" = \"books\"",
+                "loans.legacy names books, which `untyped` lists",
+            ),
+            ("[names]\nbooks = \"Book Id\"", "not a Rust type's name"),
+            ("[keys]\nUuid = \"uuid::\"", "not a Rust type"),
+            ("[columns]\nlegacy = \"books\"", "not \"table.column\""),
+            ("owners = [\"user_id\"]", "unknown field"),
+            ("[tables]\nbooks = \"BookId\"", "unknown field"),
+        ] {
+            let error = error(text);
+            assert!(error.contains(expected), "{error}");
+        }
     }
 }
