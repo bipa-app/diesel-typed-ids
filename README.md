@@ -74,7 +74,7 @@ books::table.filter(books::id.eq_any(&request.book_ids))
 
 A column of `sql::columns!` compares with a key in `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `eq_any` and `ne_all`, and its table's `find` takes one. The comparison is a filter and nothing else: a query can't select the key, and `set` and `values` refuse it, because the row of another table is one to read first. Only a new row's own UUID can go in `values`.
 
-With an id or an expression, these methods return exactly what Diesel's do. Anything but a column of a table keeps Diesel's comparisons, which refuse a plain key: `books::id.nullable()`, a field of an alias, and a query in a function with `#[auto_type]`.
+A nullable column takes a key as well, and no `Option` of one: `= NULL` matches no row. With an id or an expression, these methods return exactly what Diesel's do. Anything but a column of a table keeps Diesel's comparisons, which refuse a plain key: `books::id.nullable()`, a field of an alias, and a query in a function with `#[auto_type]`.
 
 ## What it does not stop
 

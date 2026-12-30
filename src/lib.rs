@@ -27,9 +27,7 @@ mod key;
 #[cfg(feature = "uuid")]
 mod uuid_key;
 
-pub use compare::{
-    Filter, IdColumnSql, One, Operand, Operands, Outside, PrimaryKey, Typed, Unread,
-};
+pub use compare::{Compare, CompareAny, Filter, Find, IdColumnSql, One, Outside, Typed, Unread};
 #[doc(hidden)]
 pub use diesel;
 #[cfg(feature = "serde")]

@@ -36,104 +36,89 @@ type RowOf<ST> = <ST as IdColumnSql>::Row;
 type KeyOf<ST> = <RowOf<ST> as Row>::Key;
 type KeyOfColumn<ST> = Unread<One<RowOf<ST>>, ST>;
 
-/// How an [`Operand`] compares: as Diesel does, with an id or an expression.
+/// How a column compares: as Diesel does, with an id or an expression.
 #[derive(Debug)]
 pub enum Typed {}
 
-/// How an [`Operand`] compares: as a key that no query read.
+/// How a column compares: with a key that no query read.
 #[derive(Debug)]
 pub enum Outside {}
 
-/// What a column of the SQL type `ST` compares with. `How` follows from the type, [`Typed`] or
-/// [`Outside`].
-#[diagnostic::on_unimplemented(
-    message = "`{Self}` is neither an id nor a key of `{ST}`",
-    label = "not an id of this column"
-)]
-pub trait Operand<ST: SqlType + TypedExpressionType, How> {
-    /// The right side.
-    type Bound: AsExpression<ST>;
+/// Declares a trait of the columns that compare with a `T`. The column is its `Self`, because where
+/// the id is, rustc suggests to dereference one that it refuses. The comparisons are its methods,
+/// because an [`Unread`] that left this module bare could be written.
+macro_rules! comparisons {
+    (
+        $(#[$about:meta])*
+        $compare:ident: $typed:ident [$($name:ident $made:ident),+]
+        Outside where [$($outside:tt)*] => $unread:ty, $bind:expr
+    ) => {
+        $(#[$about])*
+        pub trait $compare<T, How>: ExpressionMethods<SqlType: SqlType + TypedExpressionType> {
+            /// The right side.
+            type Bound: $typed<Self::SqlType>;
 
-    /// The comparison, given what Diesel makes of it.
-    type Compared<E>;
+            /// The comparison, given what Diesel makes of it.
+            type Compared<E>;
 
-    #[doc(hidden)]
-    fn bound(self) -> Self::Bound;
+            $(#[doc(hidden)]
+            fn $name(self, other: T) -> Self::Compared<dsl::$made<Self, Self::Bound>>;)+
+        }
 
-    #[doc(hidden)]
-    fn compared<E>(comparison: E) -> Self::Compared<E>;
+        impl<C, ST, T> $compare<T, Typed> for C
+        where
+            C: ExpressionMethods<SqlType = ST>,
+            ST: SqlType + TypedExpressionType,
+            T: $typed<ST>,
+        {
+            type Bound = T;
+            type Compared<E> = E;
+
+            $(fn $name(self, other: T) -> dsl::$made<C, T> {
+                ExpressionMethods::$name(self, other)
+            })+
+        }
+
+        impl<C, ST, T> $compare<T, Outside> for C
+        where
+            C: ExpressionMethods<SqlType = ST>,
+            $($outside)*
+        {
+            type Bound = $unread;
+            type Compared<E> = Filter<E>;
+
+            $(fn $name(self, other: T) -> Filter<dsl::$made<C, Self::Bound>> {
+                Filter(ExpressionMethods::$name(self, Unread($bind(other), PhantomData)))
+            })+
+        }
+    };
 }
 
-impl<ST: SqlType + TypedExpressionType, T: AsExpression<ST>> Operand<ST, Typed> for T {
-    type Bound = T;
-    type Compared<E> = E;
-
-    fn bound(self) -> T {
-        self
-    }
-
-    fn compared<E>(comparison: E) -> E {
-        comparison
-    }
+comparisons! {
+    /// A column that compares with a `T`. `How` follows from the type, [`Typed`] or [`Outside`].
+    #[diagnostic::on_unimplemented(
+        message = "`{T}` is neither an id nor a key of the column `{Self}`",
+        label = "takes its own ids and their keys",
+        note = "another table's id finds the wrong row, and so does its number: read this one's id"
+    )]
+    Compare: AsExpression [eq Eq, ne NotEq, gt Gt, ge GtEq, lt Lt, le LtEq]
+    Outside where [ST: IdColumnSql<Row: Row<Key = T>>, T: Key] => KeyOfColumn<ST>, One
 }
 
-impl<ST: IdColumnSql<Row: Row<Key = K>>, K: Key> Operand<ST, Outside> for K {
-    type Bound = KeyOfColumn<ST>;
-    type Compared<E> = Filter<E>;
-
-    fn bound(self) -> Self::Bound {
-        Unread(One(self), PhantomData)
-    }
-
-    fn compared<E>(comparison: E) -> Filter<E> {
-        Filter(comparison)
-    }
+comparisons! {
+    /// [`Compare`], for `eq_any` and `ne_all`.
+    #[diagnostic::on_unimplemented(
+        message = "`{T}` is neither a list of ids nor of keys of the column `{Self}`",
+        label = "takes its own ids and their keys",
+        note = "another table's id finds the wrong row, and so does its number: read this one's id"
+    )]
+    CompareAny: AsInExpression [eq_any EqAny, ne_all NeAll]
+    Outside where [ST: IdColumnSql, T: IntoIterator<Item: Borrow<KeyOf<ST>>>]
+        => Unread<Vec<One<RowOf<ST>>>, ST>, each
 }
 
-/// [`Operand`], for `eq_any` and `ne_all`.
-#[diagnostic::on_unimplemented(
-    message = "`{Self}` is neither a list of ids nor of keys of `{ST}`",
-    label = "not ids of this column"
-)]
-pub trait Operands<ST: SqlType + TypedExpressionType, How> {
-    /// The right side.
-    type Bound: AsInExpression<ST>;
-
-    /// The comparison, given what Diesel makes of it.
-    type Compared<E>;
-
-    #[doc(hidden)]
-    fn bound(self) -> Self::Bound;
-
-    #[doc(hidden)]
-    fn compared<E>(comparison: E) -> Self::Compared<E>;
-}
-
-impl<ST: SqlType + TypedExpressionType, T: AsInExpression<ST>> Operands<ST, Typed> for T {
-    type Bound = T;
-    type Compared<E> = E;
-
-    fn bound(self) -> T {
-        self
-    }
-
-    fn compared<E>(comparison: E) -> E {
-        comparison
-    }
-}
-
-impl<ST: IdColumnSql, L: IntoIterator<Item: Borrow<KeyOf<ST>>>> Operands<ST, Outside> for L {
-    type Bound = Unread<Vec<One<RowOf<ST>>>, ST>;
-    type Compared<E> = Filter<E>;
-
-    fn bound(self) -> Self::Bound {
-        let keys = self.into_iter().map(|key| One(*key.borrow())).collect();
-        Unread(keys, PhantomData)
-    }
-
-    fn compared<E>(comparison: E) -> Filter<E> {
-        Filter(comparison)
-    }
+fn each<R: Row>(keys: impl IntoIterator<Item: Borrow<R::Key>>) -> Vec<One<R>> {
+    keys.into_iter().map(|key| One(*key.borrow())).collect()
 }
 
 /// One key, bound as an id of `R`.
@@ -213,39 +198,40 @@ impl<R: Row, ST> QueryFragment<Pg> for Unread<Vec<One<R>>, ST> {
     }
 }
 
-/// What a table's `find` takes.
+/// A table that finds a row by a `T`.
 #[diagnostic::on_unimplemented(
-    message = "`{Self}` is neither an id nor a key of `{Tab}`",
-    label = "not an id of this table"
+    message = "`{T}` is neither an id nor a key of `{Self}`",
+    label = "takes its own id and its key",
+    note = "another table's id finds the wrong row, and so does its number: read this one's id"
 )]
-pub trait PrimaryKey<Tab, How> {
+pub trait Find<T, How>: Sized {
     /// The query.
     type Found;
 
     #[doc(hidden)]
-    fn find_in(self, table: Tab) -> Self::Found;
+    fn find(self, id: T) -> Self::Found;
 }
 
-impl<Tab: FindDsl<T>, T> PrimaryKey<Tab, Typed> for T {
+impl<Tab: FindDsl<T>, T> Find<T, Typed> for Tab {
     type Found = dsl::Find<Tab, T>;
 
-    fn find_in(self, table: Tab) -> Self::Found {
-        table.find(self)
+    fn find(self, id: T) -> Self::Found {
+        FindDsl::find(self, id)
     }
 }
 
-impl<Tab, C, ST, K> PrimaryKey<Tab, Outside> for K
+impl<Tab, C, ST, T> Find<T, Outside> for Tab
 where
     Tab: Table<PrimaryKey = C> + FilterDsl<Filter<dsl::Eq<C, KeyOfColumn<ST>>>>,
     C: ExpressionMethods<SqlType = ST>,
-    ST: IdColumnSql<Row: Row<Key = K>>,
-    K: Key,
+    ST: IdColumnSql<Row: Row<Key = T>>,
+    T: Key,
 {
     type Found = dsl::Filter<Tab, Filter<dsl::Eq<C, KeyOfColumn<ST>>>>;
 
-    fn find_in(self, table: Tab) -> Self::Found {
-        let id = table.primary_key();
-        FilterDsl::filter(table, Filter(id.eq(self.bound())))
+    fn find(self, id: T) -> Self::Found {
+        let column = self.primary_key();
+        FilterDsl::filter(self, Compare::<T, Outside>::eq(column, id))
     }
 }
 
@@ -305,24 +291,31 @@ macro_rules! id_columns {
     ($table:ident { $($column:ident),+ $(,)? }) => {
         impl $table::table {
             /// Diesel's, and with a key from outside too.
-            pub fn find<T: $crate::PrimaryKey<Self, How>, How>(self, id: T) -> T::Found {
-                id.find_in(self)
+            pub fn find<T, How>(self, id: T) -> <Self as $crate::Find<T, How>>::Found
+            where
+                Self: $crate::Find<T, How>,
+            {
+                $crate::Find::find(self, id)
             }
         }
 
         $(impl $table::$column {
-            $crate::id_columns! { @compare Operand eq Eq, ne NotEq, gt Gt, ge GtEq, lt Lt, le LtEq }
-            $crate::id_columns! { @compare Operands eq_any EqAny, ne_all NeAll }
+            $crate::id_columns! { @compare Compare eq Eq, ne NotEq, gt Gt, ge GtEq, lt Lt, le LtEq }
+            $crate::id_columns! { @compare CompareAny eq_any EqAny, ne_all NeAll }
         })+
     };
-    (@compare $operand:ident $($name:ident $made:ident),+) => {$(
+    (@compare $compare:ident $($name:ident $made:ident),+) => {$(
         /// Diesel's, and with a key from outside too.
-        pub fn $name<T, How>(self, other: T) -> T::Compared<$crate::diesel::dsl::$made<Self, T::Bound>>
+        pub fn $name<T, How>(
+            self,
+            other: T,
+        ) -> <Self as $crate::$compare<T, How>>::Compared<
+            $crate::diesel::dsl::$made<Self, <Self as $crate::$compare<T, How>>::Bound>,
+        >
         where
-            T: $crate::$operand<$crate::diesel::dsl::SqlTypeOf<Self>, How>,
+            Self: $crate::$compare<T, How>,
         {
-            let other = $crate::$operand::<$crate::diesel::dsl::SqlTypeOf<Self>, How>::bound(other);
-            <T as $crate::$operand<_, How>>::compared($crate::diesel::ExpressionMethods::$name(self, other))
+            $crate::$compare::$name(self, other)
         }
     )+};
 }

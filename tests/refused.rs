@@ -1,5 +1,6 @@
 //! What must not compile: each binary of `refused`. Its first line is the error it stops on, and
 //! every error it gives is on a line marked `// refused`, at its end or, where rustfmt moves it, below.
+//! None suggests to dereference an id: its number would compile, and find another table's row.
 //! With `plain-columns` on, a plain `Integer` reads into an id by design.
 #![cfg(not(feature = "plain-columns"))]
 
@@ -9,6 +10,8 @@ struct Refusal {
     /// `error[E0116]: message`
     text: String,
     lines: Vec<u64>,
+    /// What cargo prints.
+    rendered: String,
 }
 
 /// The errors `cargo check` gives each binary.
@@ -40,6 +43,7 @@ fn refusals() -> BTreeMap<String, Vec<Refusal>> {
                     .filter(|span| span["is_primary"] == true)
                     .map(|span| span["line_start"].as_u64().expect("a line"))
                     .collect(),
+                rendered: message["rendered"].as_str().unwrap_or("").to_owned(),
             });
     }
     assert!(
@@ -81,6 +85,11 @@ fn no_code_makes_or_mistakes_an_id() {
                 "{name}: {} is on {:?}, and {marked:?} are marked",
                 refusal.text,
                 refusal.lines
+            );
+            assert!(
+                !refusal.rendered.contains("dereferenc"),
+                "{name}: rustc suggests the id's number:\n{}",
+                refusal.rendered
             );
         }
     }

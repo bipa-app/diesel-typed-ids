@@ -1,4 +1,4 @@
-//! error[E0277]: `diesel_typed_ids::id::Id<AuthorId>` is neither an id nor a key of `diesel_typed_ids::id::IdSql<BookId, Integer>`
+//! error[E0277]: `diesel_typed_ids::id::Id<AuthorId>` is neither an id nor a key of the column `refused::books::id`
 
 use diesel::{connection::LoadConnection, pg::Pg, prelude::*};
 use refused::{AuthorId, BookId, books};
