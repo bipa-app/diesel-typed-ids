@@ -154,10 +154,10 @@ It refuses what is unclear. Then it fails, prints no schema and leaves `ids.rs` 
 
 - a table or a column that the config names and the schema doesn't have, and a name in `[names]` for a table that gets no id of its own;
 - a table in `untyped` whose `id` is another table's, once that one is typed: they change type together;
-- a table with an `id` that isn't its primary key, or only a part of it, and one whose primary key could be an id but isn't called `id` and is no foreign key;
+- a table with an `id` that isn't its primary key, or only a part of it, and one whose primary key could be an id but isn't called `id` and is no foreign key. It could be one if it is an integer, if `[keys]` has its type, or if it isn't text and another table points to it;
 - an `id` of a type that has no key, such as `Text`;
 - a table whose name makes no Rust name, and two tables whose ids get the same one;
-- ids of two tables that hold the same value, because a third column is a key to both: one row, two names. If they are the same on purpose, say in `[columns]` which is the other's;
+- ids of two tables that hold the same value, because foreign keys join them through a third column: one row, two names. If they are the same on purpose, say in `[columns]` which is the other's;
 - ids that are keys to each other in a circle, so that none comes first;
 - a column that holds a typed id and more than one value, such as an `Array<Int4>`.
 

@@ -14,6 +14,9 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct OwnIds(BTreeMap<Table, OwnId>);
 
+/// Types of a key that is a word of its own.
+const TEXT: [&str; 4] = ["Text", "Varchar", "Bpchar", "Citext"];
+
 #[derive(Debug, PartialEq, Eq)]
 struct OwnId {
     name: IdName,
@@ -31,12 +34,17 @@ impl OwnIds {
             let table = &key.column.table;
             // A `Bool` tells two rows apart: it is there to keep a table at one, and names nothing.
             let names_nothing = key.sql_type == Some("Bool");
-            if names_nothing || config.is_untyped(table) || schema.follows(key.column, links) {
+            let done = names_nothing || config.is_untyped(table) || unclear.contains(table);
+            if done || schema.follows(key.column, links) {
                 continue;
             }
             let holds = key.sql_type.and_then(|sql_type| config.key(sql_type));
-            if !key.column.is_id() && holds.is_none() {
-                // It is a name or a time, and names no row to other tables.
+            // Of another name, a key is text, or a time that nothing points to, or it could be an id.
+            let is_text = key
+                .sql_type
+                .is_some_and(|sql_type| TEXT.contains(&sql_type));
+            let names_rows = holds.is_some() || (links.is_target(key.column) && !is_text);
+            if !key.column.is_id() && !names_rows {
                 continue;
             }
             let name = config.name(table).cloned().or_else(|| IdName::of(table));
@@ -62,7 +70,6 @@ impl OwnIds {
                 }
                 Err(refusal) => {
                     refusals.push(refusal);
-                    // One refusal of a table is enough.
                     unclear.insert(table);
                 }
             }
@@ -190,7 +197,7 @@ mod tests {
         let more = "diesel::table! { book (id) { id -> Int4, } }\
                     diesel::table! { tags (id) { id -> Array<Int4>, } }\
                     diesel::table! { copies (id, book_id) { id -> Int4, book_id -> Int4, } }\
-                    diesel::table! { members (code) { id -> Int4, code -> Text, } }\
+                    diesel::table! { members (code) { id -> Int4, code -> Int4, } }\
                     diesel::table! { #[sql_name = \"2fa_codes\"] codes (id) { id -> Int4, } }";
         let config = "untyped = [\"events\", \"shelves\"]\n[names]\nloans = \"LoanId\"\ncopies = \"CopyId\"\n\
                       [columns]\n\"books.set\" = \"settings\"";
@@ -242,5 +249,35 @@ mod tests {
             let idle = "the config names an id of novels, which has none of its own";
             assert!(refused.lines().any(|line| line == idle), "{refused}");
         }
+    }
+
+    #[test]
+    fn a_key_of_another_name_that_a_table_points_to_is_refused() {
+        let more = "diesel::table! { accounts (reference) { reference -> Uuid, } }\
+                    diesel::table! { crons (key) { key -> Text, } }";
+        let links = |target: &str| -> Links {
+            let key = "runs.key".parse().expect("a column");
+            [(key, target.parse().expect("a column"))]
+                .into_iter()
+                .collect()
+        };
+        let config: Config = format!("types = \"sql\"\n{KEYS}")
+            .parse()
+            .expect("a config");
+        let source = format!("{SOURCE}{more}");
+        let schema = Generated::parse(&source, &Namespace::default()).expect("a schema");
+        let refused = OwnIds::new(&config, &schema, &links("accounts.reference"));
+        assert_eq!(
+            refused.expect_err("refused").to_string(),
+            "accounts.reference is a primary key that is not called id: list accounts in `untyped`"
+        );
+        assert!(
+            OwnIds::new(&config, &schema, &links("crons.key")).is_ok(),
+            "a word"
+        );
+        assert!(
+            OwnIds::new(&config, &schema, &Links::default()).is_ok(),
+            "nothing holds it"
+        );
     }
 }

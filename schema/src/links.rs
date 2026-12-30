@@ -47,6 +47,12 @@ impl Links {
         ids.retain(|to| to.is_id() && to.table != column.table);
         ids
     }
+
+    /// Whether another table points to the column.
+    pub(crate) fn is_target(&self, column: &Column) -> bool {
+        let mut from = self.from.get(column).into_iter().flatten();
+        from.any(|key| key.table != column.table)
+    }
 }
 
 /// The column and all that one step after another gets to.
