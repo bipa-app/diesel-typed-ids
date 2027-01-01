@@ -169,6 +169,24 @@ List all its tables in `untyped`, and take them off as the code follows. A table
 
 The `plain-columns` feature lets an id also read and bind columns of its key's plain type, for one whose columns can't all move at once. While it is on, `select(7)` reads into an id again. Cargo turns a feature on for the whole build when any crate in it asks, so check with `cargo tree --edges features --invert diesel-typed-ids`.
 
+## Compile time
+
+`cost` has six tables with four foreign keys each and five queries on each table, with three kinds of id. This is what rustc takes to check them, in millions of instructions, without generating code:
+
+| Ids | `cargo check` | |
+|---|---|---|
+| plain numbers | 3,620 | |
+| a newtype per table, written by hand | 3,780 | +4.4% |
+| this library | 3,678 | +1.6% |
+
+The tables cost what plain ones do, foreign keys included: a typed column takes keys from outside, and has none of the `+`, `-`, `*` and `/` that Diesel gives a number. The queries cost a little more, because rustc answers for each id what it answers once for `i32`.
+
+CI fails if a typed id costs over 2% more than a number, or more than a newtype. To count on your machine, with valgrind:
+
+```sh
+cargo test --test compile_time -- --ignored --nocapture
+```
+
 ## Tests
 
 ```sh

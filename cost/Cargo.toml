@@ -1,0 +1,23 @@
+[package]
+name = "cost"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "The same tables and queries with each kind of id, for tests/compile_time.rs"
+
+[dependencies]
+diesel = { version = "2.4.1", default-features = false, features = ["postgres_backend"] }
+diesel-async = { version = "0.10.1", default-features = false, features = ["postgres"] }
+diesel-typed-ids = { path = ".." }
+
+[[example]]
+name = "plain"
+crate-type = ["lib"]
+
+[[example]]
+name = "newtype"
+crate-type = ["lib"]
+
+[[example]]
+name = "typed"
+crate-type = ["lib"]

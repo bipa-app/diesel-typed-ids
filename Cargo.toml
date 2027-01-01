@@ -1,5 +1,5 @@
 [workspace]
-members = ["refused", "schema"]
+members = ["cost", "refused", "schema"]
 default-members = [".", "schema"]
 
 [package]
