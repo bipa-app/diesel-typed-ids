@@ -2,6 +2,7 @@
 
 use crate::{
     assignment::Assignment,
+    links::Links,
     names::{Column, Namespace, SqlModule, Table},
     refusal::{Refusal, Refusals},
 };
@@ -21,12 +22,15 @@ pub struct Generated<'a> {
 /// A table or view, and where in the file it ends.
 #[derive(Debug)]
 struct DeclaredTable {
+    table: Table,
     /// Its name in Rust.
     ident: String,
     end: usize,
     /// How far its first line is indented, for a schema in a module.
     indent: usize,
     columns: Vec<Declared>,
+    /// The columns of its primary key, by their names in Rust. A view has none.
+    primary_key: Vec<String>,
 }
 
 /// A column and where in the file its type stands.
@@ -37,11 +41,29 @@ struct Declared {
     ident: String,
     sql_type: Range<usize>,
     /// The type of its one value, inside its `Nullable`, unless it holds more than one.
-    value: Option<Range<usize>>,
+    value: Option<Value>,
+}
+
+/// The type of a value: where it stands and, without its path, what it is called.
+#[derive(Debug)]
+struct Value {
+    at: Range<usize>,
+    name: String,
+}
+
+/// A column that could name a table's rows: its `id`, or the one column of its primary key.
+pub(crate) struct RowKey<'a> {
+    pub(crate) column: &'a Column,
+    /// Whether it is the whole primary key.
+    pub(crate) is_primary: bool,
+    /// Its type, as the schema has it.
+    pub(crate) written: &'a str,
+    /// What its type is called without its path, unless that is no type of one value.
+    pub(crate) sql_type: Option<&'a str>,
 }
 
 impl DeclaredTable {
-    fn new(view: &ViewDecl, macro_: &syn::ItemMacro) -> Self {
+    fn new(view: &ViewDecl, primary_key: Vec<String>, macro_: &syn::ItemMacro) -> Self {
         let table = Table::from(view.sql_name.clone());
         let columns = view.column_defs.iter();
         Self {
@@ -49,6 +71,8 @@ impl DeclaredTable {
             end: macro_.span().byte_range().end,
             indent: macro_.span().start().column,
             columns: columns.map(|def| Declared::new(&table, def)).collect(),
+            table,
+            primary_key,
         }
     }
 }
@@ -62,16 +86,20 @@ impl Declared {
             },
             ident: def.column_name.to_string(),
             sql_type: def.tpe.span().byte_range(),
-            value: value(&def.tpe).map(|value| value.span().byte_range()),
+            value: value(&def.tpe).map(|(value, last)| Value {
+                at: value.span().byte_range(),
+                name: last.to_string(),
+            }),
         }
     }
 }
 
-/// The `Int8` of an `Int8` or a `Nullable<Int8>`, and nothing of an `Array<Int8>`.
-fn value(sql_type: &syn::TypePath) -> Option<&syn::TypePath> {
+/// The `Int8` of an `Int8` or a `Nullable<Int8>`, and nothing of an `Array<Int8>`. The path, and its
+/// last name.
+fn value(sql_type: &syn::TypePath) -> Option<(&syn::TypePath, &syn::Ident)> {
     let last = sql_type.path.segments.last()?;
     match &last.arguments {
-        syn::PathArguments::None => Some(sql_type),
+        syn::PathArguments::None => Some((sql_type, &last.ident)),
         syn::PathArguments::AngleBracketed(inner) if last.ident == "Nullable" => {
             match inner.args.first()? {
                 syn::GenericArgument::Type(syn::Type::Path(inner)) => value(inner),
@@ -102,6 +130,32 @@ impl<'a> Generated<'a> {
         Ok(Self { source, tables })
     }
 
+    /// What could name the rows of each table. A view is left out: it has no primary key.
+    pub(crate) fn row_keys(&self) -> impl Iterator<Item = RowKey<'_>> {
+        let tables = self.tables.iter().filter(|at| !at.primary_key.is_empty());
+        tables.flat_map(|table| {
+            table.columns.iter().filter_map(|at| {
+                let is_primary = table.primary_key == [at.ident.as_str()];
+                (is_primary || at.column.is_id()).then(|| RowKey {
+                    column: &at.column,
+                    is_primary,
+                    written: &self.source[at.sql_type.clone()],
+                    sql_type: at.value.as_ref().map(|value| value.name.as_str()),
+                })
+            })
+        })
+    }
+
+    /// Whether the schema has the table: `print-schema` may be told to leave one out.
+    pub(crate) fn has(&self, table: &Table) -> bool {
+        self.tables.iter().any(|declared| declared.table == *table)
+    }
+
+    /// Whether the column is another table's id, by a foreign key or by the word of the config.
+    pub(crate) fn follows(&self, column: &Column, links: &Links) -> bool {
+        links.other_ids(column).iter().any(|id| self.has(&id.table))
+    }
+
     /// The schema with each assigned id around the type of its column, a `columns!` with these columns
     /// after their table, and nothing else changed.
     ///
@@ -116,7 +170,7 @@ impl<'a> Generated<'a> {
                 let Some(id) = ids.get(&declared.column) else {
                     continue;
                 };
-                if let Some(value) = &declared.value {
+                if let Some(Value { at: value, .. }) = &declared.value {
                     out.push_str(&self.source[copied..value.start]);
                     out.push_str(&types.sql_type(id, &self.source[value.clone()]));
                     copied = value.end;
@@ -175,16 +229,24 @@ fn declarations(
             }
             syn::Item::Macro(macro_ @ syn::ItemMacro { mac, .. }) => {
                 let name = mac.path.segments.last().map(|last| last.ident.to_string());
-                let view = match name.as_deref() {
-                    Some("table") => mac.parse_body::<TableDecl>()?.view,
-                    Some("view") => mac.parse_body::<ViewDecl>()?,
+                let (view, primary_key) = match name.as_deref() {
+                    Some("table") => {
+                        let table = mac.parse_body::<TableDecl>()?;
+                        let key = match table.primary_keys {
+                            Some(key) => key.keys.iter().map(ToString::to_string).collect(),
+                            // Diesel's default.
+                            None => vec![Table::ID.to_owned()],
+                        };
+                        (table.view, key)
+                    }
+                    Some("view") => (mac.parse_body::<ViewDecl>()?, Vec::new()),
                     _ => continue,
                 };
                 let within = view
                     .schema
                     .as_ref()
                     .map_or_else(|| module.clone(), namespace);
-                found.push((within, DeclaredTable::new(&view, macro_)));
+                found.push((within, DeclaredTable::new(&view, primary_key, macro_)));
             }
             _ => {}
         }
@@ -195,7 +257,7 @@ fn declarations(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Config, Links};
+    use crate::{Config, OwnIds};
 
     const SOURCE: &str = r#"// @generated automatically by Diesel CLI.
 
@@ -225,7 +287,7 @@ pub mod audit {
         }
     }
     diesel::table! {
-        books (id) { id -> Int4, }
+        loans (id) { id -> Int4, }
     }
 }
 
@@ -239,22 +301,17 @@ diesel::joinable!(books -> authors (author_id));
         format!("\n\nids::sql::columns! {{\n    books {{ {columns} }}\n}}{AFTER_BOOKS}")
     }
 
-    fn assignment(columns: &str) -> Assignment {
-        let config: Config =
-            format!("types = \"ids::sql\"\n[tables]\nbooks = \"BookId\"\n[columns]\n{columns}")
-                .parse()
-                .expect("a config");
+    fn with(source: &str, config: &str) -> Result<String, String> {
+        let config: Config = format!("types = \"ids::sql\"\n{config}")
+            .parse()
+            .expect("a config");
+        let schema =
+            Generated::parse(source, config.namespace()).map_err(|error| error.to_string())?;
         let links: Links = config.links().collect();
-        Assignment::new(&config, &links).expect("ids")
-    }
-
-    fn with(source: &str, namespace: &str, columns: &str) -> Result<String, String> {
-        Generated::parse(source, &namespace.to_owned().into())
-            .map_err(|error| error.to_string())?
-            .with(
-                &assignment(columns),
-                &"ids::sql".to_owned().try_into().expect("a path"),
-            )
+        let own = OwnIds::new(&config, &schema, &links).expect("ids");
+        let ids = Assignment::new(&config, &schema, &own, &links).expect("ids");
+        schema
+            .with(&ids, config.types())
             .map_err(|refusals| refusals.to_string())
     }
 
@@ -273,7 +330,7 @@ diesel::joinable!(books -> authors (author_id));
             .replacen("Nullable<Int4>", "Nullable<ids::sql::BookId<Int4>>", 1)
             .replace(AFTER_BOOKS, &after_books("id, type_"));
         assert_eq!(
-            with(SOURCE, "public", "\"books.type\" = \"books\""),
+            with(SOURCE, "[columns]\n\"books.type\" = \"books\""),
             Ok(expected)
         );
     }
@@ -288,7 +345,7 @@ diesel::joinable!(books -> authors (author_id));
             );
         assert!(!source.is_ascii());
         assert_eq!(
-            with(&source, "public", ""),
+            with(&source, ""),
             Ok(source
                 .replacen("id -> Int4", "id -> ids::sql::BookId<Int4>", 1)
                 .replace(AFTER_BOOKS, &after_books("id")))
@@ -297,22 +354,28 @@ diesel::joinable!(books -> authors (author_id));
 
     #[test]
     fn a_namespace_is_a_module_of_its_name() {
-        let out = with(SOURCE, "audit", "").expect("typed");
+        let out = with(SOURCE, "namespace = \"audit\"").expect("typed");
         let (public, audit) = out.split_at(out.find("pub mod audit").expect("the module"));
         assert!(
             SOURCE.starts_with(public),
             "another namespace is left alone"
         );
-        assert_eq!(audit.matches("id -> ids::sql::BookId<Int4>").count(), 2);
-        let columns = "\n    }\n\n    ids::sql::columns! {\n        books { id }\n    }\n";
-        assert_eq!(audit.matches(columns).count(), 2, "indented with its table");
+        for (table, id) in [("books", "BookId"), ("loans", "LoanId")] {
+            assert!(audit.contains(&format!("id -> ids::sql::{id}<Int4>")));
+            let columns =
+                format!("    }}\n\n    ids::sql::columns! {{\n        {table} {{ id }}\n    }}\n");
+            assert!(audit.contains(&columns), "indented with its table");
+        }
     }
 
     #[test]
     fn a_view_and_any_layout_are_read() {
         let source = "view!{ latest_books{id->Uuidv7,\n\n title->Text} }\ntable!(books(id){id->diesel::sql_types::Uuid}); // the end";
         assert_eq!(
-            with(source, "public", "\"latest_books.id\" = \"books\""),
+            with(
+                source,
+                "[keys]\nUuid = \"UuidV7\"\n[columns]\n\"latest_books.id\" = \"books\""
+            ),
             Ok(source
                 .replace(
                     "diesel::sql_types::Uuid",
@@ -332,8 +395,7 @@ diesel::joinable!(books -> authors (author_id));
         assert_eq!(
             with(
                 SOURCE,
-                "public",
-                "\"books.tags\" = \"books\"\n\"books.shelf\" = \"books\""
+                "[columns]\n\"books.tags\" = \"books\"\n\"books.shelf\" = \"books\""
             ),
             Err("the schema has no column books.shelf\n\
                  books.tags is Array<Nullable<Int4>>, and an id is one value"
@@ -345,7 +407,7 @@ diesel::joinable!(books -> authors (author_id));
     fn what_diesel_cannot_read_is_refused_where_it_stands() {
         let error = |from: &str, to: &str| {
             assert!(SOURCE.contains(from));
-            with(&SOURCE.replacen(from, to, 1), "public", "").expect_err("refused")
+            with(&SOURCE.replacen(from, to, 1), "").expect_err("refused")
         };
         assert!(error("id -> Int4", "id: Int4").starts_with("line 13, column 11: "));
         assert!(error("books (id) {", "(id) {").starts_with("line 12, column 5: "));

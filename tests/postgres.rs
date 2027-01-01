@@ -8,7 +8,9 @@ use diesel::{
 };
 use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl, SimpleAsyncConnection as _};
 use diesel_typed_ids::UuidV7;
-use refused::{AuthorId, BookId, EventId, SessionId, authors, books, events, sessions};
+use refused::{
+    AuthorId, BookId, EventId, SessionId, authors, books, covers, events, pins, sessions,
+};
 use uuid::Uuid;
 
 struct World {
@@ -324,6 +326,87 @@ async fn an_id_still_reads_and_binds_a_plain_column() {
         .await
         .expect("loan");
     assert_eq!(lent, (world.second, None, session));
+}
+
+/// The row of a cover is a book's: one value, and so one type.
+#[tokio::test]
+async fn a_table_keyed_by_another_tables_id_has_that_id() {
+    let mut world = world().await;
+    world
+        .conn
+        .batch_execute(
+            "CREATE TEMP TABLE covers (id int PRIMARY KEY REFERENCES books, color text NOT NULL);",
+        )
+        .await
+        .expect("covers");
+    let cover: BookId = diesel::insert_into(covers::table)
+        .values((covers::id.eq(world.second), covers::color.eq("red")))
+        .returning(covers::id)
+        .get_result(&mut world.conn)
+        .await
+        .expect("a cover");
+    assert_eq!(cover, world.second);
+    let by_number: BookId = covers::table
+        .find(8)
+        .select(covers::id)
+        .first(&mut world.conn)
+        .await
+        .expect("the cover of book 8");
+    assert_eq!(by_number, cover);
+    let of_first: Option<String> = covers::table
+        .find(world.first)
+        .select(covers::color)
+        .first(&mut world.conn)
+        .await
+        .optional()
+        .expect("covers");
+    assert_eq!(of_first, None);
+    let joined: Vec<(BookId, String)> = books::table
+        .inner_join(covers::table)
+        .select((books::id, covers::color))
+        .load(&mut world.conn)
+        .await
+        .expect("a join on both ids");
+    assert_eq!(joined, [(cover, "red".to_owned())]);
+}
+
+#[tokio::test]
+async fn a_key_of_two_foreign_keys_takes_both_ids() {
+    let mut world = world().await;
+    world
+        .conn
+        .batch_execute(
+            "CREATE TEMP TABLE pins (book_id int REFERENCES books, author_id int REFERENCES authors, \
+             PRIMARY KEY (book_id, author_id));",
+        )
+        .await
+        .expect("pins");
+    let pin: (BookId, AuthorId) = diesel::insert_into(pins::table)
+        .values((
+            pins::book_id.eq(world.second),
+            pins::author_id.eq(world.author),
+        ))
+        .returning((pins::book_id, pins::author_id))
+        .get_result(&mut world.conn)
+        .await
+        .expect("a pin");
+    assert_eq!(pin, (world.second, world.author));
+    for (book, expected) in [(world.second, Some(pin)), (world.first, None)] {
+        let by_ids: Option<(BookId, AuthorId)> = pins::table
+            .find((book, world.author))
+            .first(&mut world.conn)
+            .await
+            .optional()
+            .expect("by both ids");
+        assert_eq!(by_ids, expected);
+        let by_numbers: Option<(BookId, AuthorId)> = pins::table
+            .filter(pins::book_id.eq(*book).and(pins::author_id.eq(41)))
+            .first(&mut world.conn)
+            .await
+            .optional()
+            .expect("by both numbers");
+        assert_eq!(by_numbers, expected);
+    }
 }
 
 #[tokio::test]

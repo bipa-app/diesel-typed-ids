@@ -3,7 +3,7 @@ name = "typed-schema"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "Gives the id columns of `diesel print-schema` the SQL types of `diesel_typed_ids::ids!`"
+description = "Writes the ids of `diesel print-schema`: their SQL types in the schema, and the `diesel_typed_ids::ids!`"
 repository = "https://github.com/bipa-app/diesel-typed-ids"
 
 [[bin]]

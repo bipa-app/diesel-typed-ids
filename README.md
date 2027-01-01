@@ -22,7 +22,7 @@ diesel::table! {
 sql::columns! { books { id, author_id, sequel_of } }
 ```
 
-`BookId` is the id, and `sql::BookId<Int4>` the type of an `int4` column that holds one. The database keeps its types: no migration. `sql::columns!` lets the columns compare with plain keys. [`typed-schema`](#moving-a-schema-over) writes both.
+`BookId` is the id, and `sql::BookId<Int4>` the type of an `int4` column that holds one. The database keeps its types: no migration. `sql::columns!` lets the columns compare with plain keys. [`typed-schema`](#generating-it-all) writes all three.
 
 ## What an id can hold
 
@@ -82,37 +82,90 @@ A nullable column takes a key as well, and no `Option` of one: `= NULL` matches 
 - An id that becomes a number again. `books::id.eq(*author)` compares a book with an author's `i32`, and compiles as any other number does. The query then finds another book or none, and returns an id of that. Pass the id on, not its number.
 - Bytes written by hand: `BookId::from_sql(PgValue::new(…))`. Diesel keeps `PgValue::new` behind a feature, and `diesel-async` turns that feature on. No types can close this, because decoding is how an id is read; refuse `PgValue::new` in review or with a lint.
 
-## Moving a schema over
+## Generating it all
 
-A table's `id` and the columns that point to it change type together, because Diesel compares and joins only equal types. `typed-schema` finds those columns through the foreign keys and types them in the output of `diesel print-schema`:
+`typed-schema` writes the ids and their types from the output of `diesel print-schema`, so a new table needs nothing written by hand:
 
 ```sh
-diesel print-schema | DATABASE_URL=… typed-schema typed-ids.toml > src/schema.rs
+diesel print-schema | DATABASE_URL=… typed-schema typed-ids.toml src/ids.rs > schema.new
+mv schema.new src/schema.rs
 ```
+
+```sql
+CREATE TABLE agent_memories (
+    id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    replaced_by_id int REFERENCES agent_memories
+);
+```
+
+```rust
+// src/ids.rs
+diesel_typed_ids::ids! {
+    AgentMemoryId,
+}
+
+// src/schema.rs
+diesel::table! {
+    agent_memories (id) {
+        id -> crate::ids::sql::AgentMemoryId<Int4>,
+        replaced_by_id -> Nullable<crate::ids::sql::AgentMemoryId<Int4>>,
+    }
+}
+
+crate::ids::sql::columns! {
+    agent_memories { id, replaced_by_id }
+}
+```
+
+- **Every table whose primary key is `id` has an id of its own**, called after the table: the singular of its name, and `Id`. An `int4` holds an `i32` and an `int8` an `i64`. A `bool` is no id, and is left alone: it keeps a table at one row.
+- **Every column that a foreign key links to it holds that id too**, because Diesel compares and joins only equal types.
+- **A table whose `id` is a foreign key to another table's `id` has that table's id**, and none of its own: it is one value. With `covers.id` a key to `books.id`, `covers::table.find(7)` reads a `BookId`.
+- **A primary key made of foreign keys holds their ids.** A key of one column works as an `id` does. A key of several is found by their ids, `pins::table.find((note, author))`, and by numbers in a filter on each column.
+
+The config says what the database doesn't. Only `types` is required:
 
 ```toml
 # The `sql` module that `ids!` declares, as schema.rs names it.
 types = "crate::ids::sql"
 
-# The tables that moved, and their ids. The rest stay as Diesel wrote them.
-[tables]
-books = "BookId"
+# The tables whose ids stay as Diesel wrote them, and with them every column that
+# leads there, the `id` of another table too.
+untyped = ["accounts"]
 
-# Columns that hold a moved table's id by the word of this file, where the
-# database has no key that says so.
+# The ids that are not called after their table. A name may wait here for a
+# table in `untyped`.
+[names]
+oauth_clients = "OAuthClientId"
+
+# What an id holds, for a type that doesn't say it: a domain, or `Uuid`, which
+# has versions.
+[keys]
+Uuidv7 = "diesel_typed_ids::UuidV7"
+
+# Columns that hold a table's id by the word of this file, where the database
+# has no key that says so.
 [columns]
 "loans.legacy_book" = "books"
 ```
 
-It puts the id around the type Diesel wrote, `Int8` to `sql::EventId<Int8>`, writes the table's `sql::columns!` after it, and changes nothing else. Whether that type can hold the id is for the compiler to say. Diesel's own parser of `table!` and `view!` reads the file, so any layout will do, a hand-written one too.
+The tool puts the id around the type Diesel wrote, `Int8` to `sql::EventId<Int8>`, writes the table's `sql::columns!` after it, and changes nothing else in the schema. Whether that type can hold the id is for the compiler to say. Diesel's own parser of `table!` and `view!` reads the file, so any layout will do, a hand-written one too.
 
-It refuses what is unclear, and lists every refusal at once:
+It refuses what is unclear. Then it fails, prints no schema and leaves `ids.rs` as it was:
 
-- a listed table, or a column that holds its id, which the schema doesn't have;
-- a column that holds a typed id and more than one value, such as an `Array<Int4>`;
-- an `id` that is also another table's id: one row, two names. If they are the same on purpose, as a view's is, say so in `[columns]`.
+- a table or a column that the config names and the schema doesn't have, and a name in `[names]` for a table that gets no id of its own;
+- a table in `untyped` whose `id` is another table's, once that one is typed: they change type together;
+- a table with an `id` that isn't its primary key, or only a part of it, and one whose primary key could be an id but isn't called `id` and is no foreign key. It could be one if it is an integer, if `[keys]` has its type, or if it isn't text and another table points to it;
+- an `id` of a type that has no key, such as `Text`;
+- a table whose name makes no Rust name, and two tables whose ids get the same one;
+- ids of two tables that hold the same value, because foreign keys join them through a third column: one row, two names. If they are the same on purpose, say in `[columns]` which is the other's;
+- ids that are keys to each other in a circle, so that none comes first;
+- a column that holds a typed id and more than one value, such as an `Array<Int4>`.
 
 It reads `public`. For another schema of the database, add `namespace = "audit"` to the file.
+
+### A schema that exists already
+
+List all its tables in `untyped`, and take them off as the code follows. A table and the columns that point to it change type together. New tables are typed from their first day, and the list only gets shorter.
 
 The `plain-columns` feature lets an id also read and bind columns of its key's plain type, for one whose columns can't all move at once. While it is on, `select(7)` reads into an id again. Cargo turns a feature on for the whole build when any crate in it asks, so check with `cargo tree --edges features --invert diesel-typed-ids`.
 

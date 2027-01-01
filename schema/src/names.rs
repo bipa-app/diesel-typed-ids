@@ -1,5 +1,6 @@
 //! The names the tool passes around, each a type of its own.
 
+use crate::singular::singular;
 use std::{fmt, str::FromStr};
 
 /// Declares names that print as they were read.
@@ -27,6 +28,8 @@ names! {
     IdName;
     /// The path of the `sql` module that `ids!` declares, as `schema.rs` names it.
     SqlModule;
+    /// What an id holds, as `ids!` names it: a type that is a `diesel_typed_ids::Key`.
+    KeyType;
 }
 
 impl From<String> for Table {
@@ -52,6 +55,56 @@ impl TryFrom<String> for IdName {
     }
 }
 
+impl IdName {
+    /// The singular of the table's name and `Id`: `AgentMemoryId` for `agent_memories`. None if that
+    /// is no Rust name.
+    pub(crate) fn of(table: &Table) -> Option<Self> {
+        let words = table.0.split(|at: char| !at.is_alphanumeric());
+        let mut words: Vec<_> = words.map(str::to_owned).collect();
+        if let Some(last) = words.last_mut() {
+            *last = singular(last);
+        }
+        let name: String = words.iter().map(|word| capitalized(word)).collect();
+        Self::try_from(name + "Id").ok()
+    }
+}
+
+fn capitalized(word: &str) -> String {
+    let mut letters = word.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(letters).collect()
+}
+
+impl KeyType {
+    /// What `ids!` takes where nothing else is said.
+    const DEFAULT: &str = "i32";
+
+    /// What an id holds whose column has this type of Postgres, for the types that say it.
+    pub(crate) fn of(sql_type: &str) -> Option<Self> {
+        let key = match sql_type {
+            "Int4" | "Integer" => Self::DEFAULT,
+            "Int8" | "BigInt" => "i64",
+            _ => return None,
+        };
+        Some(Self(key.to_owned()))
+    }
+
+    pub(crate) fn is_default(&self) -> bool {
+        self.0 == Self::DEFAULT
+    }
+}
+
+impl TryFrom<String> for KeyType {
+    type Error = String;
+
+    fn try_from(name: String) -> Result<Self, String> {
+        match syn::parse_str::<syn::Type>(&name) {
+            Ok(_) => Ok(Self(name)),
+            Err(_) => Err(format!("{name:?} is not a Rust type")),
+        }
+    }
+}
+
 impl TryFrom<String> for SqlModule {
     type Error = String;
 
@@ -65,7 +118,7 @@ impl TryFrom<String> for SqlModule {
 
 impl Table {
     /// The name of the column that names a row.
-    const ID: &str = "id";
+    pub(crate) const ID: &str = "id";
 
     /// The table's `id`.
     #[must_use]
@@ -162,6 +215,22 @@ mod tests {
         for text in ["books", "books.", ".id", "audit.books.id"] {
             assert!(text.parse::<Column>().is_err(), "{text}");
         }
+    }
+
+    #[test]
+    fn a_table_names_its_id() {
+        let name = |table: &str| IdName::of(&table.to_owned().into()).map(|id| id.to_string());
+        for (table, id) in [
+            ("books", "BookId"),
+            ("agent_user_memories", "AgentUserMemoryId"),
+            ("people", "PersonId"),
+            ("person_email_history", "PersonEmailHistoryId"),
+            ("odd.names", "OddNameId"),
+            ("oauth2_clients", "Oauth2ClientId"),
+        ] {
+            assert_eq!(name(table).as_deref(), Some(id));
+        }
+        assert_eq!(name("2fa_codes"), None, "no Rust name starts with a digit");
     }
 
     #[test]
