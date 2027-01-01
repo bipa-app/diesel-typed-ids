@@ -171,7 +171,7 @@ The `plain-columns` feature lets an id also read and bind columns of its key's p
 
 ## Compile time
 
-`cost` has six tables with four foreign keys each and five queries on each table, with three kinds of id. This is what rustc takes for them, in millions of instructions:
+`cost` has six tables with four foreign keys each and five queries on each table, with three kinds of id. This is what rustc takes to check them, in millions of instructions, without generating code:
 
 | Ids | `cargo check` | |
 |---|---|---|

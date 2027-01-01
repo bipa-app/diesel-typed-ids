@@ -30,6 +30,7 @@ jobs:
       - run: cargo clippy --locked --lib -- -D warnings
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - run: cargo clippy --locked --package cost --examples -- -D warnings
       - run: cargo doc --locked --no-deps --all-features
         env:
           RUSTDOCFLAGS: -D warnings

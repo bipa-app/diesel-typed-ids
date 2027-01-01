@@ -11,13 +11,21 @@ fn instructions(counts: &Path, example: &str) -> u64 {
         .lines()
         .last()
         .and_then(|it| it.strip_prefix("summary: "));
-    total.expect("a summary").trim().parse().expect("a count")
+    let total = total.expect("a summary").trim().parse().expect("a count");
+    assert!(
+        total > 1_000_000_000,
+        "{example}: {total} is no compile of six tables"
+    );
+    total
 }
 
 #[test]
 #[ignore = "needs valgrind, and takes a minute"]
 fn a_typed_id_costs_the_compiler_little_more_than_a_number() {
     let counts = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cost");
+    if counts.exists() {
+        fs::remove_dir_all(&counts).expect("the last run's counts go");
+    }
     fs::create_dir_all(&counts).expect("a folder");
     let cargo = |arguments: &[&str]| {
         let status = Command::new(env!("CARGO"))
@@ -36,6 +44,7 @@ fn a_typed_id_costs_the_compiler_little_more_than_a_number() {
     let [plain, newtype, typed] =
         ["plain", "newtype", "typed"].map(|example| instructions(&counts, example));
     println!("plain {plain}, newtype {newtype}, typed {typed}");
+    // 1.6% when this was written.
     assert!(typed <= plain + plain / 50, "over 2% more than a number");
     assert!(typed <= newtype, "more than a newtype");
 }
