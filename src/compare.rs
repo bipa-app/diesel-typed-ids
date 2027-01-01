@@ -54,16 +54,20 @@ macro_rules! comparisons {
         Outside where [$($outside:tt)*] => $unread:ty, $bind:expr
     ) => {
         $(#[$about])*
-        pub trait $compare<T, How>: ExpressionMethods<SqlType: SqlType + TypedExpressionType> {
-            /// The right side.
-            type Bound: $typed<Self::SqlType>;
+        pub trait $compare<T, How>: Sized {
+            $(
+                /// What the comparison returns.
+                type $made;
 
-            /// The comparison, given what Diesel makes of it.
-            type Compared<E>;
-
-            $(#[doc(hidden)]
-            fn $name(self, other: T) -> Self::Compared<dsl::$made<Self, Self::Bound>>;)+
+                #[doc(hidden)]
+                fn $name(self, other: T) -> Self::$made;
+            )+
         }
+
+        $(
+            /// What the comparison of the column `C` with a `T` returns.
+            pub type $made<C, T, How> = <C as $compare<T, How>>::$made;
+        )+
 
         impl<C, ST, T> $compare<T, Typed> for C
         where
@@ -71,12 +75,13 @@ macro_rules! comparisons {
             ST: SqlType + TypedExpressionType,
             T: $typed<ST>,
         {
-            type Bound = T;
-            type Compared<E> = E;
+            $(
+                type $made = dsl::$made<C, T>;
 
-            $(fn $name(self, other: T) -> dsl::$made<C, T> {
-                ExpressionMethods::$name(self, other)
-            })+
+                fn $name(self, other: T) -> Self::$made {
+                    ExpressionMethods::$name(self, other)
+                }
+            )+
         }
 
         impl<C, ST, T> $compare<T, Outside> for C
@@ -84,12 +89,13 @@ macro_rules! comparisons {
             C: ExpressionMethods<SqlType = ST>,
             $($outside)*
         {
-            type Bound = $unread;
-            type Compared<E> = Filter<E>;
+            $(
+                type $made = Filter<dsl::$made<C, $unread>>;
 
-            $(fn $name(self, other: T) -> Filter<dsl::$made<C, Self::Bound>> {
-                Filter(ExpressionMethods::$name(self, Unread($bind(other), PhantomData)))
-            })+
+                fn $name(self, other: T) -> Self::$made {
+                    Filter(ExpressionMethods::$name(self, Unread($bind(other), PhantomData)))
+                }
+            )+
         }
     };
 }
@@ -290,6 +296,8 @@ where
 /// books::table.find(7).filter(books::author_id.eq_any([1, 2]));
 /// # }
 /// ```
+// A schema expands this once for each id column, foreign keys included, so the compiler pays for every
+// word. It names `How` in each call: without it, rustc tries every impl. `tests/compile_time.rs` counts.
 #[macro_export]
 macro_rules! id_columns {
     ($table:ident { $($column:ident),+ $(,)? }) => {
@@ -299,7 +307,7 @@ macro_rules! id_columns {
             where
                 Self: $crate::Find<T, How>,
             {
-                $crate::Find::find(self, id)
+                <Self as $crate::Find<T, How>>::find(self, id)
             }
         }
 
@@ -310,16 +318,11 @@ macro_rules! id_columns {
     };
     (@compare $compare:ident $($name:ident $made:ident),+) => {$(
         /// Diesel's, and with a key from outside too.
-        pub fn $name<T, How>(
-            self,
-            other: T,
-        ) -> <Self as $crate::$compare<T, How>>::Compared<
-            $crate::diesel::dsl::$made<Self, <Self as $crate::$compare<T, How>>::Bound>,
-        >
+        pub fn $name<T, How>(self, other: T) -> $crate::compared::$made<Self, T, How>
         where
             Self: $crate::$compare<T, How>,
         {
-            $crate::$compare::$name(self, other)
+            <Self as $crate::$compare<T, How>>::$name(self, other)
         }
     )+};
 }

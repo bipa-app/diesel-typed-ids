@@ -28,8 +28,11 @@ mod key;
 mod uuid_key;
 
 pub use compare::{Compare, CompareAny, Filter, Find, IdColumnSql, One, Outside, Typed, Unread};
+/// What the comparisons of [`id_columns!`] return.
 #[doc(hidden)]
-pub use diesel;
+pub mod compared {
+    pub use crate::compare::{Eq, EqAny, Gt, GtEq, Lt, LtEq, NeAll, NotEq};
+}
 #[cfg(feature = "serde")]
 pub use id::SerializedRow;
 pub use id::{Holds, Id, IdSql, KeySql, Row};
