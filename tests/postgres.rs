@@ -9,7 +9,8 @@ use diesel::{
 use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl, SimpleAsyncConnection as _};
 use diesel_typed_ids::UuidV7;
 use refused::{
-    AuthorId, BookId, EventId, SessionId, authors, books, covers, events, pins, sessions,
+    AuthorId, BookId, EventId, SessionId, ShelfId, authors, books, covers, events, pins, sessions,
+    shelves,
 };
 use uuid::Uuid;
 
@@ -746,4 +747,47 @@ async fn a_uuid_id_reads_and_filters_a_domain_column() {
         .await
         .expect("ids");
     assert_eq!(both, [first, second]);
+}
+
+/// An `Array` of a typed id's SQL type is Diesel's array, and its items are ids.
+#[tokio::test]
+async fn a_list_of_ids_holds_ids() {
+    let mut world = world().await;
+    world
+        .conn
+        .batch_execute(
+            "CREATE TEMP TABLE shelves (id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, \
+             book_ids int[] NOT NULL);",
+        )
+        .await
+        .expect("shelves");
+    let shelf: ShelfId = diesel::insert_into(shelves::table)
+        .values(shelves::book_ids.eq(vec![Some(world.second), None, Some(world.first)]))
+        .returning(shelves::id)
+        .get_result(&mut world.conn)
+        .await
+        .expect("a list of ids and a null");
+    let both: ShelfId = diesel::insert_into(shelves::table)
+        .values(shelves::book_ids.eq(vec![world.first, world.second]))
+        .returning(shelves::id)
+        .get_result(&mut world.conn)
+        .await
+        .expect("a list of ids");
+
+    let held: Vec<Option<BookId>> = shelves::table
+        .find(shelf)
+        .select(shelves::book_ids)
+        .first(&mut world.conn)
+        .await
+        .expect("the list");
+    assert_eq!(held, [Some(world.second), None, Some(world.first)]);
+
+    let holding: Vec<ShelfId> = shelves::table
+        .filter(shelves::book_ids.contains(vec![world.first]))
+        .order(shelves::id)
+        .select(shelves::id)
+        .load(&mut world.conn)
+        .await
+        .expect("the shelves of a book");
+    assert_eq!(holding, [shelf, both]);
 }

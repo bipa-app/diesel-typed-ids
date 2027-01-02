@@ -36,7 +36,8 @@ pub enum Refusal {
     SharedId(BTreeSet<Column>),
     /// These ids of several tables point to each other, so that none comes first.
     Circle(BTreeSet<Column>),
-    /// The column holds a typed id, and its type `is` holds more than one value, or is no type.
+    /// The column holds a typed id, and its type `is` holds more than one value in another way than an
+    /// `Array` does, or is no type.
     NotOneValue {
         /// The column.
         column: Column,
@@ -97,7 +98,10 @@ impl fmt::Display for Refusal {
                 all(ids)
             ),
             Self::NotOneValue { column, is } => {
-                write!(f, "{column} is {is}, and an id is one value")
+                write!(
+                    f,
+                    "{column} is {is}, and an id is one value or one of an Array"
+                )
             }
             Self::Missing(column) => write!(f, "the schema has no column {column}"),
         }

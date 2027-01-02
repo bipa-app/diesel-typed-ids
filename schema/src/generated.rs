@@ -40,7 +40,7 @@ struct Declared {
     /// Its name in Rust.
     ident: String,
     sql_type: Range<usize>,
-    /// The type of its one value, inside its `Nullable`, unless it holds more than one.
+    /// The type of its value, or of each in its `Array`, unless it holds them in another way.
     value: Option<Value>,
 }
 
@@ -49,6 +49,8 @@ struct Declared {
 struct Value {
     at: Range<usize>,
     name: String,
+    /// Whether the column holds an `Array` of them.
+    listed: bool,
 }
 
 /// A column that could name a table's rows: its `id`, or the one column of its primary key.
@@ -86,27 +88,37 @@ impl Declared {
             },
             ident: def.column_name.to_string(),
             sql_type: def.tpe.span().byte_range(),
-            value: value(&def.tpe).map(|(value, last)| Value {
-                at: value.span().byte_range(),
-                name: last.to_string(),
-            }),
+            value: Value::of(&def.tpe),
         }
     }
 }
 
-/// The `Int8` of an `Int8` or a `Nullable<Int8>`, and nothing of an `Array<Int8>`. The path, and its
-/// last name.
-fn value(sql_type: &syn::TypePath) -> Option<(&syn::TypePath, &syn::Ident)> {
-    let last = sql_type.path.segments.last()?;
-    match &last.arguments {
-        syn::PathArguments::None => Some((sql_type, &last.ident)),
-        syn::PathArguments::AngleBracketed(inner) if last.ident == "Nullable" => {
-            match inner.args.first()? {
-                syn::GenericArgument::Type(syn::Type::Path(inner)) => value(inner),
-                _ => None,
+impl Value {
+    /// The `Int8` of an `Int8`, a `Nullable<Int8>` or an `Array<Nullable<Int8>>`, and nothing of a
+    /// `Range<Int8>`.
+    fn of(sql_type: &syn::TypePath) -> Option<Self> {
+        let last = sql_type.path.segments.last()?;
+        let inner = match &last.arguments {
+            syn::PathArguments::None => {
+                return Some(Self {
+                    at: sql_type.span().byte_range(),
+                    name: last.ident.to_string(),
+                    listed: false,
+                });
             }
-        }
-        _ => None,
+            syn::PathArguments::AngleBracketed(inner) => inner.args.first()?,
+            syn::PathArguments::Parenthesized(_) => return None,
+        };
+        let syn::GenericArgument::Type(syn::Type::Path(inner)) = inner else {
+            return None;
+        };
+        let listed = last.ident == "Array";
+        (listed || last.ident == "Nullable")
+            .then(|| Self::of(inner))?
+            .map(|value| Self {
+                listed: listed || value.listed,
+                ..value
+            })
     }
 }
 
@@ -140,7 +152,11 @@ impl<'a> Generated<'a> {
                     column: &at.column,
                     is_primary,
                     written: &self.source[at.sql_type.clone()],
-                    sql_type: at.value.as_ref().map(|value| value.name.as_str()),
+                    sql_type: at
+                        .value
+                        .as_ref()
+                        .filter(|value| !value.listed)
+                        .map(|value| value.name.as_str()),
                 })
             })
         })
@@ -157,7 +173,8 @@ impl<'a> Generated<'a> {
     }
 
     /// The schema with each assigned id around the type of its column, a `columns!` with these columns
-    /// after their table, and nothing else changed.
+    /// after their table, and nothing else changed. A list of ids gets the type and no place in the
+    /// `columns!`: it compares as Diesel's lists do.
     ///
     /// Whether that type can hold the id is for the compiler to say, which knows the id's key.
     pub fn with(&self, ids: &Assignment, types: &SqlModule) -> Result<String, Refusals> {
@@ -170,11 +187,13 @@ impl<'a> Generated<'a> {
                 let Some(id) = ids.get(&declared.column) else {
                     continue;
                 };
-                if let Some(Value { at: value, .. }) = &declared.value {
-                    out.push_str(&self.source[copied..value.start]);
-                    out.push_str(&types.sql_type(id, &self.source[value.clone()]));
-                    copied = value.end;
-                    columns.push(declared.ident.as_str());
+                if let Some(Value { at, listed, .. }) = &declared.value {
+                    out.push_str(&self.source[copied..at.start]);
+                    out.push_str(&types.sql_type(id, &self.source[at.clone()]));
+                    copied = at.end;
+                    if !listed {
+                        columns.push(declared.ident.as_str());
+                    }
                 } else {
                     refusals.push(Refusal::NotOneValue {
                         column: declared.column.clone(),
@@ -277,6 +296,7 @@ diesel::table! {
         #[max_length = 20]
         title -> Varchar,
         tags -> Array<Nullable<Int4>>,
+        shelves -> Range<Int4>,
     }
 }
 
@@ -331,6 +351,21 @@ diesel::joinable!(books -> authors (author_id));
             .replace(AFTER_BOOKS, &after_books("id, type_"));
         assert_eq!(
             with(SOURCE, "[columns]\n\"books.type\" = \"books\""),
+            Ok(expected)
+        );
+    }
+
+    #[test]
+    fn each_of_a_list_gets_the_type_and_the_list_no_comparison_of_an_id() {
+        let expected = SOURCE
+            .replacen("id -> Int4", "id -> ids::sql::BookId<Int4>", 1)
+            .replace(
+                "Array<Nullable<Int4>>",
+                "Array<Nullable<ids::sql::BookId<Int4>>>",
+            )
+            .replace(AFTER_BOOKS, &after_books("id"));
+        assert_eq!(
+            with(SOURCE, "[columns]\n\"books.tags\" = \"books\""),
             Ok(expected)
         );
     }
@@ -395,10 +430,10 @@ diesel::joinable!(books -> authors (author_id));
         assert_eq!(
             with(
                 SOURCE,
-                "[columns]\n\"books.tags\" = \"books\"\n\"books.shelf\" = \"books\""
+                "[columns]\n\"books.shelves\" = \"books\"\n\"books.shelf\" = \"books\""
             ),
             Err("the schema has no column books.shelf\n\
-                 books.tags is Array<Nullable<Int4>>, and an id is one value"
+                 books.shelves is Range<Int4>, and an id is one value or one of an Array"
                 .to_owned())
         );
     }
