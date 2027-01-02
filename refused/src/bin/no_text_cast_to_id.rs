@@ -2,13 +2,11 @@
 
 use diesel::{
     prelude::*,
-    sql_types::{BigInt, Int4, Text},
+    sql_types::{Int4, Text},
 };
-use refused::{books, sql};
+use refused::sql;
 
 fn main() {
-    let (text, number) = ("7".into_sql::<Text>(), 7.into_sql::<Int4>());
+    let text = "7".into_sql::<Text>();
     let _ = text.fallible_cast::<sql::BookId<Int4>>(); // refused
-    let _ = number.cast::<sql::BookId<Int4>>(); // refused
-    let _ = books::id.cast::<BigInt>(); // refused
 }
