@@ -239,6 +239,54 @@ async fn an_id_casts_to_the_text_of_its_key() {
 }
 
 #[tokio::test]
+async fn an_id_compares_with_a_text_cast_to_its_key() {
+    use diesel::sql_types::{Int4, Int8, Text};
+
+    let mut world = world().await;
+    // An outbox: each row's name is the key of a book.
+    let named: Vec<AuthorId> = diesel::insert_into(authors::table)
+        .values([authors::name.eq("7"), authors::name.eq("70")])
+        .returning(authors::id)
+        .get_results(&mut world.conn)
+        .await
+        .expect("authors");
+    let of_a_book: Vec<AuthorId> = authors::table
+        .filter(authors::id.eq_any(&named))
+        .filter(dsl::exists(
+            books::table.filter(books::id.eq(authors::name.fallible_cast::<Int4>())),
+        ))
+        .select(authors::id)
+        .load(&mut world.conn)
+        .await
+        .expect("a book by the key that a text holds");
+    assert_eq!(of_a_book, named[..1]);
+
+    let text = |key: &'static str| key.into_sql::<Text>();
+    let sequel: BookId = books::table
+        .filter(books::sequel_of.eq(text("7").fallible_cast::<Int4>()))
+        .filter(books::id.gt(text("7").fallible_cast::<Int4>()))
+        .select(books::id)
+        .get_result(&mut world.conn)
+        .await
+        .expect("a nullable foreign key, and the order of an id");
+    assert_eq!(sequel, world.second);
+
+    let event: EventId = diesel::insert_into(events::table)
+        .values(events::book_id.eq(world.first))
+        .returning(events::id)
+        .get_result(&mut world.conn)
+        .await
+        .expect("an event");
+    let found: EventId = events::table
+        .filter(events::id.eq(text("5000000000").fallible_cast::<Int8>()))
+        .select(events::id)
+        .get_result(&mut world.conn)
+        .await
+        .expect("a bigint");
+    assert_eq!(found, event);
+}
+
+#[tokio::test]
 async fn an_update_by_number_returns_the_id() {
     let mut world = world().await;
     let updated: BookId = diesel::update(books::table.find(7))

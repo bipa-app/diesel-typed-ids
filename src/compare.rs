@@ -14,7 +14,7 @@ use diesel::{
     query_dsl::methods::{FilterDsl, FindDsl},
     result::QueryResult,
     serialize::{self, Output, ToSql},
-    sql_types::{Array, Nullable, SqlType},
+    sql_types::{Array, Nullable, SqlType, Text},
 };
 use std::{borrow::Borrow, fmt, marker::PhantomData};
 
@@ -34,6 +34,7 @@ impl<R: Row, C: Holds<R>> IdColumnSql for Nullable<IdSql<R, C>> {
 
 type RowOf<ST> = <ST as IdColumnSql>::Row;
 type KeyOf<ST> = <RowOf<ST> as Row>::Key;
+type KeySqlOf<ST> = KeySql<RowOf<ST>>;
 type KeyOfColumn<ST> = Unread<One<RowOf<ST>>, ST>;
 
 /// How a column compares: as Diesel does, with an id or an expression.
@@ -43,6 +44,10 @@ pub enum Typed {}
 /// How a column compares: with a key that no query read.
 #[derive(Debug)]
 pub enum Outside {}
+
+/// How a column compares: with a text that the query casts to its key.
+#[derive(Debug)]
+pub enum FromText {}
 
 /// Declares a trait of the columns that compare with a `T`. The column is its `Self`, because where
 /// the id is, rustc suggests to dereference one that it refuses. The comparisons are its methods,
@@ -101,7 +106,8 @@ macro_rules! comparisons {
 }
 
 comparisons! {
-    /// A column that compares with a `T`. `How` follows from the type, [`Typed`] or [`Outside`].
+    /// A column that compares with a `T`. `How` follows from the type: [`Typed`], [`Outside`] or
+    /// [`FromText`].
     #[diagnostic::on_unimplemented(
         message = "`{T}` is neither an id nor a key of the column `{Self}`",
         label = "takes its own ids and their keys",
@@ -122,6 +128,27 @@ comparisons! {
     Outside where [ST: IdColumnSql, T: IntoIterator<Item: Borrow<KeyOf<ST>>>]
         => Unread<Vec<One<RowOf<ST>>>, ST>, each
 }
+
+macro_rules! from_text {
+    ($($name:ident $made:ident),+) => {
+        impl<C, ST, E> Compare<dsl::Cast<E, KeySqlOf<ST>>, FromText> for C
+        where
+            C: ExpressionMethods<SqlType = ST>,
+            ST: IdColumnSql,
+            E: Expression<SqlType = Text>,
+        {
+            $(
+                type $made = Filter<dsl::$made<C, AsId<dsl::Cast<E, KeySqlOf<ST>>, ST>>>;
+
+                fn $name(self, text: dsl::Cast<E, KeySqlOf<ST>>) -> Self::$made {
+                    Filter(ExpressionMethods::$name(self, AsId(text, PhantomData)))
+                }
+            )+
+        }
+    };
+}
+
+from_text! { eq Eq, ne NotEq, gt Gt, ge GtEq, lt Lt, le LtEq }
 
 fn one<R: Row>(key: impl Borrow<R::Key>) -> One<R> {
     One(*key.borrow())
@@ -205,6 +232,34 @@ impl<R: Row, ST> QueryFragment<Pg> for Unread<One<R>, ST> {
 impl<R: Row, ST> QueryFragment<Pg> for Unread<Vec<One<R>>, ST> {
     fn walk_ast<'b>(&'b self, mut out: AstPass<'_, 'b, Pg>) -> QueryResult<()> {
         out.push_bind_param::<Array<IdSql<R>>, _>(&self.0)
+    }
+}
+
+/// An expression of a key as one of the SQL type `ST`, for the right side of a comparison. It is no
+/// `SelectableExpression`, so nothing reads it into an id.
+#[derive(Debug, Clone, Copy)]
+pub struct AsId<E, ST>(E, PhantomData<fn() -> ST>);
+
+impl<E, ST: SqlType + TypedExpressionType> Expression for AsId<E, ST> {
+    type SqlType = ST;
+}
+
+impl<E: AppearsOnTable<QS>, ST, QS: ?Sized> AppearsOnTable<QS> for AsId<E, ST> where Self: Expression
+{}
+
+impl<E: ValidGrouping<G>, ST, G> ValidGrouping<G> for AsId<E, ST> {
+    type IsAggregate = E::IsAggregate;
+}
+
+impl<E: QueryId, ST: 'static> QueryId for AsId<E, ST> {
+    type QueryId = AsId<E::QueryId, ST>;
+
+    const HAS_STATIC_QUERY_ID: bool = E::HAS_STATIC_QUERY_ID;
+}
+
+impl<E: QueryFragment<Pg>, ST> QueryFragment<Pg> for AsId<E, ST> {
+    fn walk_ast<'b>(&'b self, out: AstPass<'_, 'b, Pg>) -> QueryResult<()> {
+        self.0.walk_ast(out)
     }
 }
 

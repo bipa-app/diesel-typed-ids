@@ -56,6 +56,7 @@ A project can bring a key type of its own by implementing `Key`.
 | `books::author_id.eq(7)` in `set` or `values` | a key filters, and writes nothing |
 | `7.into_sql::<Int4>().cast::<sql::BookId<Int4>>()` | nothing casts to an id |
 | `books::id.cast::<BigInt>()` | an id casts only to [text](#as-text) |
+| `books::id.eq(number.fallible_cast::<Int4>())` | only the cast of a [text](#as-text) compares with an id |
 | `events::id.eq(7_i32)`, `sql::EventId<Int4>` | an `EventId` holds an `i64` |
 | `books::author_id.gt(7)` | only a column called `id` orders by a key from outside; [`Compare::gt`](#keys-from-outside) does it for another |
 | `min` and `max` of `sessions::id` | Postgres has them for UUIDs only from 18 on |
@@ -86,6 +87,14 @@ An outbox or a log that names rows of several tables keeps their keys as text. T
 ```rust
 outbox::table.filter(outbox::key.eq_any(books::table.select(books::id.cast::<Text>())))
 ```
+
+So Postgres finds the rows of the outbox by their key. When it should find the books by their id instead, cast the text:
+
+```rust
+outbox::table.filter(exists(books::table.filter(books::id.eq(outbox::key.fallible_cast::<Int4>()))))
+```
+
+It only filters, as a key from outside does, and it takes the cast of a text alone: the cast of a number is the number of any table. A text that is no number fails the query.
 
 Every key in the [first table](#what-an-id-can-hold) casts, and so does a key of your own if Diesel casts its SQL type. A nullable column casts to `Nullable<Text>`.
 
