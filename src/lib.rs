@@ -27,7 +27,9 @@ mod key;
 #[cfg(feature = "uuid")]
 mod uuid_key;
 
-pub use compare::{Compare, CompareAny, Filter, Find, IdColumnSql, One, Outside, Typed, Unread};
+pub use compare::{
+    AsId, Compare, CompareAny, Filter, Find, FromText, IdColumnSql, One, Outside, Typed, Unread,
+};
 /// What the comparisons of [`id_columns!`] return.
 #[doc(hidden)]
 pub mod compared {
