@@ -261,6 +261,17 @@ async fn an_id_compares_with_a_text_cast_to_its_key() {
         .expect("a book by the key that a text holds");
     assert_eq!(of_a_book, named[..1]);
 
+    // Without the first filter, Postgres casts the name of the author that `world` adds.
+    let unnamed = authors::table
+        .filter(dsl::exists(
+            books::table.filter(books::id.eq(authors::name.fallible_cast::<Int4>())),
+        ))
+        .select(authors::id)
+        .load::<AuthorId>(&mut world.conn)
+        .await
+        .expect_err("Clarice is no number");
+    assert!(unnamed.to_string().contains("invalid input syntax"));
+
     let text = |key: &'static str| key.into_sql::<Text>();
     let sequel: BookId = books::table
         .filter(books::sequel_of.eq(text("7").fallible_cast::<Int4>()))
@@ -284,6 +295,50 @@ async fn an_id_compares_with_a_text_cast_to_its_key() {
         .await
         .expect("a bigint");
     assert_eq!(found, event);
+}
+
+/// The reason to cast the text and not the id: the primary key finds the row.
+#[tokio::test]
+async fn a_text_cast_to_a_key_finds_the_row_by_the_primary_key() {
+    use diesel::sql_types::{Int4, Text};
+
+    #[derive(QueryableByName)]
+    struct Line {
+        #[diesel(sql_type = Text, column_name = "QUERY PLAN")]
+        text: String,
+    }
+
+    let mut world = world().await;
+    world
+        .conn
+        .batch_execute(
+            "SET enable_seqscan = off; SET enable_hashjoin = off; SET enable_mergejoin = off",
+        )
+        .await
+        .expect("no other plan");
+    let mut plan = async |sql: String| {
+        let lines: Vec<Line> = diesel::sql_query(format!("EXPLAIN (COSTS off) {sql}"))
+            .load(&mut world.conn)
+            .await
+            .expect("a plan");
+        lines
+            .into_iter()
+            .map(|line| line.text + "\n")
+            .collect::<String>()
+    };
+    let by_text = authors::table
+        .inner_join(books::table.on(books::id.eq(authors::name.fallible_cast::<Int4>())))
+        .select(books::id);
+    let by_text = plan(diesel::debug_query::<Pg, _>(&by_text).to_string()).await;
+    assert!(
+        by_text.contains("Index Cond: (id = (authors.name)::integer)"),
+        "{by_text}"
+    );
+    let by_id = authors::table
+        .inner_join(books::table.on(books::id.cast::<Text>().eq(authors::name)))
+        .select(books::id);
+    let by_id = plan(diesel::debug_query::<Pg, _>(&by_id).to_string()).await;
+    assert!(!by_id.contains("Index Cond"), "{by_id}");
 }
 
 #[tokio::test]
