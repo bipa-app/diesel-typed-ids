@@ -55,6 +55,7 @@ A project can bring a key type of its own by implementing `Key`.
 | `diesel::select(7.into_sql::<sql::BookId<Int4>>())` | a key filters, and nothing selects it |
 | `books::author_id.eq(7)` in `set` or `values` | a key filters, and writes nothing |
 | `events::id.eq(7_i32)`, `sql::EventId<Int4>` | an `EventId` holds an `i64` |
+| `books::author_id.gt(7)` | only a column called `id` orders by a key from outside; [`Compare::gt`](#keys-from-outside) does it for another |
 | `min` and `max` of `sessions::id` | Postgres has them for UUIDs only from 18 on |
 
 Each row is a case in [`refused/src/bin`](refused/src/bin). CI compiles them and checks that each stops on the error it names, on the lines it marks.
@@ -72,7 +73,7 @@ let id: Option<BookId> = books::table
 books::table.filter(books::id.eq_any(&request.book_ids))
 ```
 
-A column of `sql::columns!` compares with a key in `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `eq_any` and `ne_all`, and its table's `find` takes one. The comparison is a filter and nothing else: a query can't select it, and `set` and `values` refuse it, because the row of another table is one to read first. Only a new row's own UUID can go in `values`.
+A column of `sql::columns!` compares with a key in `eq`, `ne`, `eq_any` and `ne_all`, and its table's `find` takes one. The column called `id` does in `gt`, `ge`, `lt` and `le` as well. To page by a foreign key from a number, call `diesel_typed_ids::Compare::gt(books::author_id, after)`, by that path: an import of `Compare` would clash with Diesel's own methods. The comparison is a filter and nothing else: a query can't select it, and `set` and `values` refuse it, because the row of another table is one to read first. Only a new row's own UUID can go in `values`.
 
 A nullable column takes a key as well, and no `Option` of one: `= NULL` matches no row. With an id or an expression, these methods return exactly what Diesel's do. Anything but a column that `sql::columns!` lists keeps Diesel's comparisons, which refuse a plain key: `books::id.nullable()`, a field of an alias, and a query in a function with `#[auto_type]`.
 
@@ -177,11 +178,11 @@ The `plain-columns` feature lets an id also read and bind columns of its key's p
 |---|---|---|
 | plain numbers | 3,620 | |
 | a newtype per table, written by hand | 3,780 | +4.4% |
-| this library | 3,678 | +1.6% |
+| this library | 3,616 | −0.1% |
 
-The tables cost what plain ones do, foreign keys included: a typed column takes keys from outside, and has none of the `+`, `-`, `*` and `/` that Diesel gives a number. The queries cost a little more, because rustc answers for each id what it answers once for `i32`.
+The tables cost less than plain ones, and less with each foreign key: a typed column takes keys from outside, and has none of the `+`, `-`, `*` and `/` that Diesel gives a number. The queries cost a little more, because rustc answers for each id what it answers once for `i32`.
 
-CI fails if a typed id costs over 2% more than a number, or more than a newtype. To count on your machine, with valgrind:
+CI fails if a typed id costs over 1% more than a number, or more than a newtype. To count on your machine, with valgrind:
 
 ```sh
 cargo test --test compile_time -- --ignored --nocapture
