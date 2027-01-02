@@ -282,7 +282,7 @@ where
 ///
 /// Every column has `eq`, `ne`, `eq_any` and `ne_all`, and the one called `id` has `gt`, `ge`, `lt` and
 /// `le` too. A column of another name doesn't, even when it is its table's primary key. Few queries
-/// order one by a number, and each method of a column costs the compiler. Such a query calls
+/// order such a column by a number, and each method of a column costs the compiler. One that does calls
 /// [`Compare`]'s by its path, as an import clashes with Diesel's.
 ///
 /// ```

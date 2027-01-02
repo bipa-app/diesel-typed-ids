@@ -121,7 +121,7 @@ crate::ids::sql::columns! {
 - **Every table whose primary key is `id` has an id of its own**, called after the table: the singular of its name, and `Id`. An `int4` holds an `i32` and an `int8` an `i64`. A `bool` is no id, and is left alone: it keeps a table at one row.
 - **Every column that a foreign key links to it holds that id too**, because Diesel compares and joins only equal types.
 - **A table whose `id` is a foreign key to another table's `id` has that table's id**, and none of its own: it is one value. With `covers.id` a key to `books.id`, `covers::table.find(7)` reads a `BookId`.
-- **A primary key made of foreign keys holds their ids.** A key of one column works as an `id` does. A key of several is found by their ids, `pins::table.find((note, author))`, and by numbers in a filter on each column.
+- **A primary key made of foreign keys holds their ids.** A key of one column works as an `id` does, except that [no number orders it](#keys-from-outside). A key of several is found by their ids, `pins::table.find((note, author))`, and by numbers in a filter on each column.
 
 The config says what the database doesn't. Only `types` is required:
 

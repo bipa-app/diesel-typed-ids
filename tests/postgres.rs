@@ -259,14 +259,33 @@ async fn an_id_orders_by_a_number_wherever_it_stands() {
         .await
         .expect("authors");
     assert_eq!(authors, [world.author]);
-    let events: Vec<EventId> = events::table
-        .filter(events::id.gt(1).and(events::id.ge(1)))
-        .filter(events::id.lt(9).and(events::id.le(9)))
-        .select(events::id)
-        .load(&mut world.conn)
+
+    let about_first = events::book_id.eq(world.first);
+    let events: Vec<EventId> = diesel::insert_into(events::table)
+        .values(vec![about_first, about_first])
+        .returning(events::id)
+        .get_results(&mut world.conn)
         .await
         .expect("events");
-    assert_eq!(events, []);
+    let (first, second) = (events[0], events[1]);
+    let mut found = async |only: events::BoxedQuery<'static, Pg>| {
+        only.order(events::id)
+            .select(events::id)
+            .load::<EventId>(&mut world.conn)
+            .await
+            .expect("events")
+    };
+    let all = || events::table.into_boxed();
+    assert_eq!(found(all().filter(events::id.gt(*first))).await, [second]);
+    assert_eq!(
+        found(all().filter(events::id.ge(*first))).await,
+        [first, second]
+    );
+    assert_eq!(found(all().filter(events::id.lt(*second))).await, [first]);
+    assert_eq!(
+        found(all().filter(events::id.le(*second))).await,
+        [first, second]
+    );
 }
 
 #[tokio::test]
