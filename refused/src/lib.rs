@@ -81,7 +81,7 @@ diesel::table! {
 
 sql::columns! { authors { id } }
 sql::columns! { books { id, author_id, sequel_of } }
-sql::columns! { events { id, caused_by, book_id } }
+sql::columns! { events { caused_by, id, book_id } }
 sql::columns! { sessions { id, parent } }
 sql::columns! { covers { id } }
 sql::columns! { pins { book_id, author_id } }

@@ -234,9 +234,6 @@ async fn every_comparison_takes_a_number() {
         found(all().filter(books::id.ne_all::<[i32; 0], _>([]))).await,
         [first, second]
     );
-    let after = |author| all().filter(diesel_typed_ids::Compare::gt(books::author_id, author));
-    assert_eq!(found(after(40)).await, [first, second]);
-    assert_eq!(found(after(41)).await, []);
     let borrowed = &7;
     assert_eq!(found(all().filter(books::id.eq(borrowed))).await, [first]);
     assert_eq!(
@@ -248,6 +245,66 @@ async fn every_comparison_takes_a_number() {
         found(all().filter(books::id.eq_any(7..=sum))).await,
         [first]
     );
+}
+
+/// `id` stands alone in the list of `authors`, and between two others in that of `events`.
+#[tokio::test]
+async fn an_id_orders_by_a_number_wherever_it_stands() {
+    let mut world = world().await;
+    let authors: Vec<AuthorId> = authors::table
+        .filter(authors::id.gt(40).and(authors::id.ge(41)))
+        .filter(authors::id.lt(42).and(authors::id.le(41)))
+        .select(authors::id)
+        .load(&mut world.conn)
+        .await
+        .expect("authors");
+    assert_eq!(authors, [world.author]);
+    let events: Vec<EventId> = events::table
+        .filter(events::id.gt(1).and(events::id.ge(1)))
+        .filter(events::id.lt(9).and(events::id.le(9)))
+        .select(events::id)
+        .load(&mut world.conn)
+        .await
+        .expect("events");
+    assert_eq!(events, []);
+}
+
+#[tokio::test]
+async fn a_foreign_key_orders_by_an_id_and_by_path_by_a_number() {
+    let mut world = world().await;
+    let (author, first, second) = (world.author, world.first, world.second);
+    let mut found = async |only: books::BoxedQuery<'static, Pg>| {
+        only.order(books::id)
+            .select(books::id)
+            .load::<BookId>(&mut world.conn)
+            .await
+            .expect("books")
+    };
+    let all = || books::table.into_boxed();
+    assert_eq!(found(all().filter(books::author_id.gt(author))).await, []);
+    assert_eq!(
+        found(all().filter(books::author_id.ge(author))).await,
+        [first, second]
+    );
+    assert_eq!(
+        found(all().filter(books::sequel_of.lt(Some(second)))).await,
+        [second]
+    );
+    assert_eq!(
+        found(all().filter(books::sequel_of.le(first))).await,
+        [second]
+    );
+    assert_eq!(
+        found(all().filter(books::sequel_of.lt(books::id.nullable()))).await,
+        [second]
+    );
+
+    let after = |author| all().filter(diesel_typed_ids::Compare::gt(books::author_id, author));
+    assert_eq!(found(after(40)).await, [first, second]);
+    assert_eq!(found(after(41)).await, []);
+    let sequels_after = |book| all().filter(diesel_typed_ids::Compare::gt(books::sequel_of, book));
+    assert_eq!(found(sequels_after(6)).await, [second]);
+    assert_eq!(found(sequels_after(7)).await, []);
 }
 
 /// Diesel's own types, so that `#[auto_type]` and every signature that names a query still fit.
