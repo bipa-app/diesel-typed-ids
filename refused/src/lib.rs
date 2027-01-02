@@ -3,7 +3,7 @@
 use diesel::sql_types::SqlType;
 use diesel_typed_ids::{ColumnType, UuidV7};
 
-diesel_typed_ids::ids! { AuthorId, BookId, EventId: i64, SessionId: UuidV7 }
+diesel_typed_ids::ids! { AuthorId, BookId, EventId: i64, SessionId: UuidV7, ShelfId }
 
 /// A domain over `uuid`, as `diesel print-schema` declares it.
 #[derive(SqlType)]
@@ -79,14 +79,28 @@ diesel::table! {
     }
 }
 
+// A list of ids, as Diesel writes an array.
+diesel::table! {
+    use diesel::sql_types::*;
+    use super::sql;
+
+    shelves (id) {
+        id -> sql::ShelfId<Int4>,
+        book_ids -> Array<Nullable<sql::BookId<Int4>>>,
+    }
+}
+
 sql::columns! { authors { id } }
 sql::columns! { books { id, author_id, sequel_of } }
 sql::columns! { events { caused_by, id, book_id } }
 sql::columns! { sessions { id, parent } }
 sql::columns! { covers { id } }
 sql::columns! { pins { book_id, author_id } }
+sql::columns! { shelves { id } }
 
 diesel::joinable!(books -> authors (author_id));
 diesel::joinable!(covers -> books (id));
 diesel::joinable!(events -> books (book_id));
-diesel::allow_tables_to_appear_in_same_query!(authors, books, covers, events, pins, sessions);
+diesel::allow_tables_to_appear_in_same_query!(
+    authors, books, covers, events, pins, sessions, shelves
+);
