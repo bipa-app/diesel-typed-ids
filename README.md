@@ -176,10 +176,10 @@ Uuidv7 = "diesel_typed_ids::UuidV7"
 # has no key that says so.
 [columns]
 "loans.legacy_book" = "books"
-"shelves.book_ids" = "books" # A list, each of them an id.
+"shelves.book_ids" = "books" # An Array: each item is an id.
 ```
 
-The tool puts the id around the type Diesel wrote, `Int8` to `sql::EventId<Int8>`, writes the table's `sql::columns!` after it, and changes nothing else in the schema. Whether that type can hold the id is for the compiler to say. Diesel's own parser of `table!` and `view!` reads the file, so any layout will do, a hand-written one too.
+The tool puts the id around the type Diesel wrote, `Int8` to `sql::EventId<Int8>`, writes the table's `sql::columns!` after it, and changes nothing else in the schema. An `Array` of ids is not in the `sql::columns!`: it takes ids, and no keys from outside. Whether that type can hold the id is for the compiler to say. Diesel's own parser of `table!` and `view!` reads the file, so any layout will do, a hand-written one too.
 
 It refuses what is unclear. Then it fails, prints no schema and leaves `ids.rs` as it was:
 
@@ -190,7 +190,7 @@ It refuses what is unclear. Then it fails, prints no schema and leaves `ids.rs` 
 - a table whose name makes no Rust name, and two tables whose ids get the same one;
 - ids of two tables that hold the same value, because foreign keys join them through a third column: one row, two names. If they are the same on purpose, say in `[columns]` which is the other's;
 - ids that are keys to each other in a circle, so that none comes first;
-- a column that holds a typed id and more than one value, such as a `Range<Int4>`. An `Array<Int4>` is a list of ids, `Array<sql::BookId<Int4>>`. It compares as Diesel's lists do, and takes no number from outside.
+- a column that holds a typed id and more than one value, such as a `Range<Int4>`. An `Array` is no such column: each of its items gets the type of the id.
 
 It reads `public`. For another schema of the database, add `namespace = "audit"` to the file.
 

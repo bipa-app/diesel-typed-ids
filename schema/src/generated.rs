@@ -95,7 +95,7 @@ impl Declared {
 
 impl Value {
     /// The `Int8` of an `Int8`, a `Nullable<Int8>` or an `Array<Nullable<Int8>>`, and nothing of a
-    /// `Range<Int8>`.
+    /// `Range<Int8>` or a list of lists.
     fn of(sql_type: &syn::TypePath) -> Option<Self> {
         let last = sql_type.path.segments.last()?;
         let inner = match &last.arguments {
@@ -112,13 +112,15 @@ impl Value {
         let syn::GenericArgument::Type(syn::Type::Path(inner)) = inner else {
             return None;
         };
-        let listed = last.ident == "Array";
-        (listed || last.ident == "Nullable")
-            .then(|| Self::of(inner))?
-            .map(|value| Self {
-                listed: listed || value.listed,
+        let value = Self::of(inner)?;
+        match last.ident.to_string().as_str() {
+            "Nullable" => Some(value),
+            "Array" if !value.listed => Some(Self {
+                listed: true,
                 ..value
-            })
+            }),
+            _ => None,
+        }
     }
 }
 
@@ -297,6 +299,8 @@ diesel::table! {
         title -> Varchar,
         tags -> Array<Nullable<Int4>>,
         shelves -> Range<Int4>,
+        pages -> Array<Array<Int4>>,
+        loans -> Nullable<Array<Int4>>,
     }
 }
 
@@ -363,9 +367,16 @@ diesel::joinable!(books -> authors (author_id));
                 "Array<Nullable<Int4>>",
                 "Array<Nullable<ids::sql::BookId<Int4>>>",
             )
+            .replace(
+                "Nullable<Array<Int4>>",
+                "Nullable<Array<ids::sql::BookId<Int4>>>",
+            )
             .replace(AFTER_BOOKS, &after_books("id"));
         assert_eq!(
-            with(SOURCE, "[columns]\n\"books.tags\" = \"books\""),
+            with(
+                SOURCE,
+                "[columns]\n\"books.tags\" = \"books\"\n\"books.loans\" = \"books\""
+            ),
             Ok(expected)
         );
     }
@@ -430,10 +441,11 @@ diesel::joinable!(books -> authors (author_id));
         assert_eq!(
             with(
                 SOURCE,
-                "[columns]\n\"books.shelves\" = \"books\"\n\"books.shelf\" = \"books\""
+                "[columns]\n\"books.shelves\" = \"books\"\n\"books.pages\" = \"books\"\n\"books.shelf\" = \"books\""
             ),
             Err("the schema has no column books.shelf\n\
-                 books.shelves is Range<Int4>, and an id is one value or one of an Array"
+                 books.shelves is Range<Int4>, and a column holds one id or an Array of them\n\
+                 books.pages is Array<Array<Int4>>, and a column holds one id or an Array of them"
                 .to_owned())
         );
     }
