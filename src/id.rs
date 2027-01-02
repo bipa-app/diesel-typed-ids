@@ -4,12 +4,12 @@ use diesel::sql_types::{BigInt, Integer};
 use diesel::{
     backend::Backend,
     deserialize::{self, FromSql, FromSqlRow},
-    expression::AsExpression,
+    expression::{AsExpression, CastsTo, FallibleCastsTo},
     internal::derives::as_expression::Bound,
     pg::{Pg, PgTypeMetadata},
     query_builder::QueryId,
     serialize::{self, Output, ToSql},
-    sql_types::{HasSqlType, Nullable, SingleValue, SqlOrd, SqlType, is_nullable},
+    sql_types::{HasSqlType, Nullable, SingleValue, SqlOrd, SqlType, Text, is_nullable},
 };
 use std::{
     cmp::Ordering,
@@ -77,6 +77,11 @@ impl<R: Row, C: Holds<R>> SingleValue for IdSql<R, C> {}
 /// For `min` and `max`, and so only for a key whose type has them. Postgres has them for UUIDs from 18
 /// on, and Diesel for none.
 impl<R: Row<Key: Key<Sql: SqlOrd>>, C: Holds<R>> SqlOrd for IdSql<R, C> {}
+
+/// For a table that names a row of any other by the text of its key, as an outbox or a log does.
+impl<R: Row, C: Holds<R>> CastsTo<Text> for IdSql<R, C> where KeySql<R>: CastsTo<Text> {}
+
+impl<R: Row, C: Holds<R>> FallibleCastsTo<Text> for IdSql<R, C> where KeySql<R>: CastsTo<Text> {}
 
 impl<R: Row, C: Holds<R>> QueryId for IdSql<R, C> {
     type QueryId = Self;

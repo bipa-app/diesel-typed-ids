@@ -201,6 +201,32 @@ async fn ids_filter_join_order_and_aggregate() {
 }
 
 #[tokio::test]
+async fn an_id_casts_to_the_text_of_its_key() {
+    use diesel::sql_types::{Nullable, Text};
+
+    let mut world = world().await;
+    let texts: Vec<(String, Option<String>)> = books::table
+        .filter("8".into_sql::<Text>().eq(books::id.cast::<Text>()))
+        .select((
+            books::id.cast::<Text>(),
+            books::sequel_of.cast::<Nullable<Text>>(),
+        ))
+        .load(&mut world.conn)
+        .await
+        .expect("a number's text");
+    assert_eq!(texts, [("8".to_owned(), Some("7".to_owned()))]);
+
+    let session = UuidV7::try_from(Uuid::now_v7()).expect("version 7");
+    let text: String = diesel::insert_into(sessions::table)
+        .values(sessions::id.eq(session))
+        .returning(sessions::id.cast::<Text>())
+        .get_result(&mut world.conn)
+        .await
+        .expect("a UUID's text");
+    assert_eq!(text, session.to_string());
+}
+
+#[tokio::test]
 async fn an_update_by_number_returns_the_id() {
     let mut world = world().await;
     let updated: BookId = diesel::update(books::table.find(7))
