@@ -235,8 +235,8 @@ impl<R: Row, ST> QueryFragment<Pg> for Unread<Vec<One<R>>, ST> {
     }
 }
 
-/// An expression of a key as one of the SQL type `ST`, for the right side of a comparison. It is no
-/// `SelectableExpression`, so nothing reads it into an id.
+/// An expression of a key as one of the SQL type `ST`, for the right side of a comparison, which only
+/// this module makes. It is no `SelectableExpression`, so nothing reads it into an id.
 #[derive(Debug, Clone, Copy)]
 pub struct AsId<E, ST>(E, PhantomData<fn() -> ST>);
 

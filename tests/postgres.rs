@@ -243,34 +243,47 @@ async fn an_id_compares_with_a_text_cast_to_its_key() {
     use diesel::sql_types::{Int4, Int8, Text};
 
     let mut world = world().await;
-    // An outbox: each row's name is the key of a book.
-    let named: Vec<AuthorId> = diesel::insert_into(authors::table)
-        .values([authors::name.eq("7"), authors::name.eq("70")])
-        .returning(authors::id)
-        .get_results(&mut world.conn)
-        .await
-        .expect("authors");
-    let of_a_book: Vec<AuthorId> = authors::table
-        .filter(authors::id.eq_any(&named))
-        .filter(dsl::exists(
-            books::table.filter(books::id.eq(authors::name.fallible_cast::<Int4>())),
-        ))
-        .select(authors::id)
-        .load(&mut world.conn)
-        .await
-        .expect("a book by the key that a text holds");
-    assert_eq!(of_a_book, named[..1]);
-
-    // Without the first filter, Postgres casts the name of the author that `world` adds.
-    let unnamed = authors::table
-        .filter(dsl::exists(
-            books::table.filter(books::id.eq(authors::name.fallible_cast::<Int4>())),
-        ))
-        .select(authors::id)
+    // The authors as an outbox: each one's name is the key of a book.
+    let named = || {
+        authors::table
+            .filter(dsl::exists(
+                books::table.filter(books::id.eq(authors::name.fallible_cast::<Int4>())),
+            ))
+            .select(authors::id)
+    };
+    let unnamed = named()
         .load::<AuthorId>(&mut world.conn)
         .await
         .expect_err("Clarice is no number");
     assert!(unnamed.to_string().contains("invalid input syntax"));
+
+    diesel::update(authors::table.find(world.author))
+        .set(authors::name.eq("70"))
+        .execute(&mut world.conn)
+        .await
+        .expect("no book's key");
+    let of_a_book: AuthorId = diesel::insert_into(authors::table)
+        .values(authors::name.eq("7"))
+        .returning(authors::id)
+        .get_result(&mut world.conn)
+        .await
+        .expect("an author");
+    let found: Vec<AuthorId> = named()
+        .load(&mut world.conn)
+        .await
+        .expect("a book by the key that a text holds");
+    assert_eq!(found, [of_a_book]);
+
+    let nullable = authors::name.nullable();
+    let found: BookId = books::table
+        .inner_join(
+            authors::table.on(books::id.eq(nullable.assume_not_null().fallible_cast::<Int4>())),
+        )
+        .select(books::id)
+        .get_result(&mut world.conn)
+        .await
+        .expect("a nullable text");
+    assert_eq!(found, world.first);
 
     let text = |key: &'static str| key.into_sql::<Text>();
     let sequel: BookId = books::table
@@ -331,7 +344,7 @@ async fn a_text_cast_to_a_key_finds_the_row_by_the_primary_key() {
         .select(books::id);
     let by_text = plan(diesel::debug_query::<Pg, _>(&by_text).to_string()).await;
     assert!(
-        by_text.contains("Index Cond: (id = (authors.name)::integer)"),
+        by_text.contains("using books_pkey") && by_text.contains("Index Cond"),
         "{by_text}"
     );
     let by_id = authors::table

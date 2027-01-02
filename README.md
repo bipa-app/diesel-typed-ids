@@ -57,6 +57,8 @@ A project can bring a key type of its own by implementing `Key`.
 | `7.into_sql::<Int4>().cast::<sql::BookId<Int4>>()` | nothing casts to an id |
 | `books::id.cast::<BigInt>()` | an id casts only to [text](#as-text) |
 | `books::id.eq(total.fallible_cast::<Int4>())`, `total` a `BigInt` | of the casts, only that of a [text](#as-text) compares with an id |
+| `books::id.eq(key.fallible_cast::<BigInt>())`, `key` a `Text` | the id holds an `Int4` |
+| `books::author_id.eq(key.fallible_cast::<Int4>())` in `set` or `values` | such a comparison only filters, as one with a key does |
 | `events::id.eq(7_i32)`, `sql::EventId<Int4>` | an `EventId` holds an `i64` |
 | `books::author_id.gt(7)` | only a column called `id` orders by a key from outside; [`Compare::gt`](#keys-from-outside) does it for another |
 | `min` and `max` of `sessions::id` | Postgres has them for UUIDs only from 18 on |
@@ -91,14 +93,16 @@ outbox::table.filter(outbox::key.eq_any(books::table.select(books::id.cast::<Tex
 Cast the id when the query looks for rows of the outbox, as above. Cast the text when it looks for books: Postgres then finds each by its primary key, where with the id cast it would read them all.
 
 ```rust
-outbox::table.filter(diesel::dsl::exists(
+use diesel::{dsl::exists, sql_types::Int4};
+
+outbox::table.filter(exists(
     books::table.filter(books::id.eq(outbox::key.fallible_cast::<Int4>())),
 ))
 ```
 
-- Cast to the SQL type that the id holds, `Int4` in `sql::BookId<Int4>`. The columns take it in `eq` and `ne`, and `id` in `gt`, `ge`, `lt` and `le`. A nullable text goes through `assume_not_null()` first.
+- Cast to the SQL type that the id holds: `Int4` for `sql::BookId<Int4>`, `Uuid` for a UUID. Diesel calls a cast that can fail `fallible_cast`. The columns take it in `eq` and `ne`, and `id` in `gt`, `ge`, `lt` and `le`. A nullable text goes through `assume_not_null()` first.
 - **Every text that the query may read has to be such a key.** Postgres fails the query at one that isn't, and may cast a row before it checks another condition, such as the kind of the row.
-- Nothing checks that the text names a book: that is for the other conditions to say. The cast of a number is refused.
+- Nothing checks that the text names a book. The query's other conditions have to, and Postgres may still cast first.
 - The comparison only filters, as one with a [key from outside](#keys-from-outside) does.
 
 Every key in the [first table](#what-an-id-can-hold) casts, and so does a key of your own if Diesel casts its SQL type. A nullable column casts to `Nullable<Text>`.
