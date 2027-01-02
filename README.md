@@ -54,7 +54,8 @@ A project can bring a key type of its own by implementing `Key`.
 | `books::id.eq(author)`, `books::table.find(author)` | the same |
 | `diesel::select(7.into_sql::<sql::BookId<Int4>>())` | a key filters, and nothing selects it |
 | `books::author_id.eq(7)` in `set` or `values` | a key filters, and writes nothing |
-| `"7".into_sql::<Text>().fallible_cast::<sql::BookId<Int4>>()` | an id casts to text, and nothing casts to an id |
+| `7.into_sql::<Integer>().cast::<sql::BookId<Int4>>()` | nothing casts to an id |
+| `books::id.cast::<BigInt>()` | an id casts only to [text](#as-text) |
 | `events::id.eq(7_i32)`, `sql::EventId<Int4>` | an `EventId` holds an `i64` |
 | `books::author_id.gt(7)` | only a column called `id` orders by a key from outside; [`Compare::gt`](#keys-from-outside) does it for another |
 | `min` and `max` of `sessions::id` | Postgres has them for UUIDs only from 18 on |
@@ -78,7 +79,15 @@ A column of `sql::columns!` compares with a key in `eq`, `ne`, `eq_any` and `ne_
 
 A nullable column takes a key as well, and no `Option` of one: `= NULL` matches no row. With an id or an expression, these methods return exactly what Diesel's do. Anything but a column that `sql::columns!` lists keeps Diesel's comparisons, which refuse a plain key: `books::id.nullable()`, a field of an alias, and a query in a function with `#[auto_type]`.
 
-An id casts to text, `books::id.cast::<Text>()`, for a table that names a row of any other by the text of its key, as an outbox does.
+### As text
+
+An outbox or a log that names rows of several tables keeps their keys as text. To compare with one, cast the id:
+
+```rust
+outbox::table.filter(outbox::key.eq_any(books::table.select(books::id.cast::<Text>())))
+```
+
+Every key in the [first table](#what-an-id-can-hold) casts, and so does a key of your own if Diesel casts its SQL type. A nullable column casts to `Nullable<Text>`.
 
 ## What it does not stop
 

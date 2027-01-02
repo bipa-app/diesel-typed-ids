@@ -206,7 +206,11 @@ async fn an_id_casts_to_the_text_of_its_key() {
 
     let mut world = world().await;
     let texts: Vec<(String, Option<String>)> = books::table
-        .filter("8".into_sql::<Text>().eq(books::id.cast::<Text>()))
+        .filter(
+            "8".into_sql::<Text>()
+                .eq_any(books::table.select(books::id.cast::<Text>())),
+        )
+        .filter(books::id.cast::<Text>().eq("8"))
         .select((
             books::id.cast::<Text>(),
             books::sequel_of.cast::<Nullable<Text>>(),
@@ -215,6 +219,14 @@ async fn an_id_casts_to_the_text_of_its_key() {
         .await
         .expect("a number's text");
     assert_eq!(texts, [("8".to_owned(), Some("7".to_owned()))]);
+
+    let event: String = diesel::insert_into(events::table)
+        .values(events::book_id.eq(world.first))
+        .returning(events::id.cast::<Text>())
+        .get_result(&mut world.conn)
+        .await
+        .expect("a bigint's text");
+    assert_eq!(event, "5000000000");
 
     let session = UuidV7::try_from(Uuid::now_v7()).expect("version 7");
     let text: String = diesel::insert_into(sessions::table)
