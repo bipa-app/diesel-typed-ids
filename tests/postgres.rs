@@ -240,7 +240,7 @@ async fn an_id_casts_to_the_text_of_its_key() {
 
 #[tokio::test]
 async fn an_id_compares_with_a_text_cast_to_its_key() {
-    use diesel::sql_types::{Int4, Int8, Text};
+    use diesel::sql_types::{self, Int4, Int8, Text};
 
     let mut world = world().await;
     // The authors as an outbox: each one's name is the key of a book.
@@ -308,6 +308,25 @@ async fn an_id_compares_with_a_text_cast_to_its_key() {
         .await
         .expect("a bigint");
     assert_eq!(found, event);
+
+    let session = UuidV7::try_from(Uuid::now_v7()).expect("version 7");
+    diesel::insert_into(sessions::table)
+        .values(sessions::id.eq(session))
+        .execute(&mut world.conn)
+        .await
+        .expect("a session");
+    let found: SessionId = sessions::table
+        .filter(
+            sessions::id.eq(session
+                .to_string()
+                .into_sql::<Text>()
+                .fallible_cast::<sql_types::Uuid>()),
+        )
+        .select(sessions::id)
+        .get_result(&mut world.conn)
+        .await
+        .expect("a UUID behind a domain");
+    assert_eq!(*found, session);
 }
 
 /// The reason to cast the text and not the id: the primary key finds the row.
@@ -351,7 +370,10 @@ async fn a_text_cast_to_a_key_finds_the_row_by_the_primary_key() {
         .inner_join(books::table.on(books::id.cast::<Text>().eq(authors::name)))
         .select(books::id);
     let by_id = plan(diesel::debug_query::<Pg, _>(&by_id).to_string()).await;
-    assert!(!by_id.contains("Index Cond"), "{by_id}");
+    assert!(
+        by_id.contains("books.id)::text") && !by_id.contains("Index Cond"),
+        "{by_id}"
+    );
 }
 
 #[tokio::test]

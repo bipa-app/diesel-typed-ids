@@ -101,8 +101,7 @@ outbox::table.filter(exists(
 ```
 
 - Cast to the SQL type that the id holds: `Int4` for `sql::BookId<Int4>`, `Uuid` for a UUID. Diesel calls a cast that can fail `fallible_cast`. The columns take it in `eq` and `ne`, and `id` in `gt`, `ge`, `lt` and `le`. A nullable text goes through `assume_not_null()` first.
-- **Every text that the query may read has to be such a key.** Postgres fails the query at one that isn't, and may cast a row before it checks another condition, such as the kind of the row.
-- Nothing checks that the text names a book. The query's other conditions have to, and Postgres may still cast first.
+- **Every text that the query may read has to be such a key.** Postgres fails the query at one that isn't, and may cast a row before it checks another condition, such as the kind of the row. Whether the text names a book and not another table's row is for the query to say.
 - The comparison only filters, as one with a [key from outside](#keys-from-outside) does.
 
 Every key in the [first table](#what-an-id-can-hold) casts, and so does a key of your own if Diesel casts its SQL type. A nullable column casts to `Nullable<Text>`.
