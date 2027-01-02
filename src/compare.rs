@@ -281,8 +281,9 @@ where
 /// `ExpressionMethods`. With an id or an expression, they return the same as Diesel's.
 ///
 /// Every column has `eq`, `ne`, `eq_any` and `ne_all`, and the one called `id` has `gt`, `ge`, `lt` and
-/// `le` too. Few queries order another table's id by a number, and each method of a column costs the
-/// compiler. Such a query calls [`Compare`]'s by its path, as an import clashes with Diesel's.
+/// `le` too. A column of another name doesn't, even when it is its table's primary key. Few queries
+/// order such a column by a number, and each method of a column costs the compiler. One that does calls
+/// [`Compare`]'s by its path, as an import clashes with Diesel's.
 ///
 /// ```
 /// diesel_typed_ids::ids! { AuthorId, BookId }

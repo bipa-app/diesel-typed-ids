@@ -73,7 +73,7 @@ let id: Option<BookId> = books::table
 books::table.filter(books::id.eq_any(&request.book_ids))
 ```
 
-A column of `sql::columns!` compares with a key in `eq`, `ne`, `eq_any` and `ne_all`, and its table's `find` takes one. The column called `id` does in `gt`, `ge`, `lt` and `le` as well. To page by a foreign key from a number, call `diesel_typed_ids::Compare::gt(books::author_id, after)`, by that path: an import of `Compare` would clash with Diesel's own methods. The comparison is a filter and nothing else: a query can't select it, and `set` and `values` refuse it, because the row of another table is one to read first. Only a new row's own UUID can go in `values`.
+A column of `sql::columns!` compares with a key in `eq`, `ne`, `eq_any` and `ne_all`, and its table's `find` takes one. The column called `id` does in `gt`, `ge`, `lt` and `le` as well. That goes by the name alone: another column doesn't, even when it is its table's primary key. To page by such a column from a number, call `diesel_typed_ids::Compare::gt(books::author_id, after)`, by that path: an import of `Compare` would clash with Diesel's own methods. The comparison is a filter and nothing else: a query can't select it, and `set` and `values` refuse it, because the row of another table is one to read first. Only a new row's own UUID can go in `values`.
 
 A nullable column takes a key as well, and no `Option` of one: `= NULL` matches no row. With an id or an expression, these methods return exactly what Diesel's do. Anything but a column that `sql::columns!` lists keeps Diesel's comparisons, which refuse a plain key: `books::id.nullable()`, a field of an alias, and a query in a function with `#[auto_type]`.
 
@@ -121,7 +121,7 @@ crate::ids::sql::columns! {
 - **Every table whose primary key is `id` has an id of its own**, called after the table: the singular of its name, and `Id`. An `int4` holds an `i32` and an `int8` an `i64`. A `bool` is no id, and is left alone: it keeps a table at one row.
 - **Every column that a foreign key links to it holds that id too**, because Diesel compares and joins only equal types.
 - **A table whose `id` is a foreign key to another table's `id` has that table's id**, and none of its own: it is one value. With `covers.id` a key to `books.id`, `covers::table.find(7)` reads a `BookId`.
-- **A primary key made of foreign keys holds their ids.** A key of one column works as an `id` does. A key of several is found by their ids, `pins::table.find((note, author))`, and by numbers in a filter on each column.
+- **A primary key made of foreign keys holds their ids.** A key of one column works as an `id` does, except that [no number orders it](#keys-from-outside). A key of several is found by their ids, `pins::table.find((note, author))`, and by numbers in a filter on each column.
 
 The config says what the database doesn't. Only `types` is required:
 
