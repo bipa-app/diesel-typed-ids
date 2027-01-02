@@ -21,7 +21,7 @@ fn instructions(counts: &Path, example: &str) -> u64 {
 
 #[test]
 #[ignore = "needs valgrind, and takes a minute"]
-fn a_typed_id_costs_the_compiler_little_more_than_a_number() {
+fn a_typed_id_costs_the_compiler_what_a_number_does() {
     let counts = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cost");
     if counts.exists() {
         fs::remove_dir_all(&counts).expect("the last run's counts go");
@@ -44,7 +44,7 @@ fn a_typed_id_costs_the_compiler_little_more_than_a_number() {
     let [plain, newtype, typed] =
         ["plain", "newtype", "typed"].map(|example| instructions(&counts, example));
     println!("plain {plain}, newtype {newtype}, typed {typed}");
-    // 1.6% when this was written.
-    assert!(typed <= plain + plain / 50, "over 2% more than a number");
+    // It was 0.1% less when this was written.
+    assert!(typed <= plain + plain / 100, "over 1% more than a number");
     assert!(typed <= newtype, "more than a newtype");
 }

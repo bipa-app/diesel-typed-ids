@@ -234,6 +234,9 @@ async fn every_comparison_takes_a_number() {
         found(all().filter(books::id.ne_all::<[i32; 0], _>([]))).await,
         [first, second]
     );
+    let after = |author| all().filter(diesel_typed_ids::Compare::gt(books::author_id, author));
+    assert_eq!(found(after(40)).await, [first, second]);
+    assert_eq!(found(after(41)).await, []);
     let borrowed = &7;
     assert_eq!(found(all().filter(books::id.eq(borrowed))).await, [first]);
     assert_eq!(

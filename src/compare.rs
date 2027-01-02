@@ -59,7 +59,7 @@ macro_rules! comparisons {
                 /// What the comparison returns.
                 type $made;
 
-                #[doc(hidden)]
+                /// Diesel's, and with a key from outside too.
                 fn $name(self, other: T) -> Self::$made;
             )+
         }
@@ -280,6 +280,10 @@ where
 /// It gives the columns comparisons of their own, which Rust prefers to those of Diesel's
 /// `ExpressionMethods`. With an id or an expression, they return the same as Diesel's.
 ///
+/// Every column has `eq`, `ne`, `eq_any` and `ne_all`, and the one called `id` has `gt`, `ge`, `lt` and
+/// `le` too. Few queries order another table's id by a number, and each method of a column costs the
+/// compiler. Such a query calls [`Compare`]'s by its path, as an import clashes with Diesel's.
+///
 /// ```
 /// diesel_typed_ids::ids! { AuthorId, BookId }
 ///
@@ -294,6 +298,7 @@ where
 /// # fn main() {
 /// books::table.filter(books::id.eq(7)).select(books::id);
 /// books::table.find(7).filter(books::author_id.eq_any([1, 2]));
+/// books::table.filter(diesel_typed_ids::Compare::gt(books::author_id, 7));
 /// # }
 /// ```
 // A schema expands this once for each id column, foreign keys included, so the compiler pays for every
@@ -312,10 +317,15 @@ macro_rules! id_columns {
         }
 
         $(impl $table::$column {
-            $crate::id_columns! { @compare Compare eq Eq, ne NotEq, gt Gt, ge GtEq, lt Lt, le LtEq }
+            $crate::id_columns! { @compare Compare eq Eq, ne NotEq }
             $crate::id_columns! { @compare CompareAny eq_any EqAny, ne_all NeAll }
+            $crate::id_columns! { @order $column }
         })+
     };
+    (@order id) => {
+        $crate::id_columns! { @compare Compare gt Gt, ge GtEq, lt Lt, le LtEq }
+    };
+    (@order $column:ident) => {};
     (@compare $compare:ident $($name:ident $made:ident),+) => {$(
         /// Diesel's, and with a key from outside too.
         pub fn $name<T, How>(self, other: T) -> $crate::compared::$made<Self, T, How>
